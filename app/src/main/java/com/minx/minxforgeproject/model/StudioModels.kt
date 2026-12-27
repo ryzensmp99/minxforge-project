@@ -156,46 +156,12 @@ object BuildOptions {
     )
 
     val launcherJvmPresets = listOf(
-        "G1GC Balanced (4GB)",
-        "ZGC Low-Latency (6GB+)",
-        "Aikar's Optimized Flags",
-        "Ultra-Light (2GB)"
-    )
-
-    val launcherAuthModes = listOf(
-        "Microsoft + Offline Hybrid",
-        "Microsoft OAuth Only",
-        "Offline LAN Edition"
+        "ZGC Low-Latency",
+        "Shenandoah Ultra-Responsive",
+        "Aikar Standard Flags",
+        "High-Throughput G1GC"
     )
 }
-
-data class BuildConfigState(
-    val mode: BuildMode = BuildMode.PLUGIN,
-    val projectName: String = "minx-skycore",
-    val prompt: String = "",
-    val pluginPlatform: String = "Paper",
-    val pluginVersion: String = "All Versions (1.21.1+)",
-    val pluginJavaVersion: String = "Java 21",
-    val legacyViaVersionSupport: Boolean = true,
-    val modLoader: String = "Fabric",
-    val modVersion: String = "All Versions (1.21.1+)",
-    val modJavaVersion: String = "Java 21",
-    val appTarget: String = "Android App",
-    val appIncludeGlassUi: Boolean = true,
-    val appIncludeOfflineCache: Boolean = true,
-    val scriptType: String = "Custom Panel / Dashboard",
-    val scriptIncludeSystemd: Boolean = true,
-    val scriptIncludeAutoRestart: Boolean = true,
-    val launcherEditionName: String = "MinxCraft My Edition",
-    val launcherEngine: String = "Vanilla+ Optimized",
-    val launcherVersion: String = "All Versions (1.21.1+)",
-    val launcherJavaVersion: String = "Java 21",
-    val launcherAuthMode: String = "Microsoft + Offline Hybrid",
-    val launcherJvmPreset: String = "ZGC Low-Latency (6GB+)",
-    val launcherAutoUpdater: Boolean = true,
-    val launcherBundledMods: Boolean = true,
-    val launcherCustomTheme: Boolean = true
-)
 
 data class GeneratedFile(
     val path: String,
@@ -205,23 +171,59 @@ data class GeneratedFile(
 data class StudioProject(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val mode: BuildMode,
-    val summary: String,
-    val targetLabel: String,
-    val modelUsed: String,
+    val mode: BuildMode = BuildMode.PLUGIN,
+    val summary: String = "",
+    val targetLabel: String = "",
+    val modelUsed: String = "gemini-4-helium",
     val createdAt: Long = System.currentTimeMillis(),
-    val files: List<GeneratedFile>,
-    val usedDemoMode: Boolean = false
+    val files: List<GeneratedFile> = emptyList(),
+    val usedDemoMode: Boolean = false,
+    val lastPrompt: String = "",
+    val githubRepo: String = "",
+    val lastBuildSuccess: Boolean = true
 )
+
+data class BuildConfigState(
+    val mode: BuildMode = BuildMode.PLUGIN,
+    val projectName: String = "minx-universal-core",
+    val targetPlatform: String = "Paper",
+    val targetVersion: String = "1.21.1",
+    val javaVersion: String = "Java 21",
+    val prompt: String = "",
+    val githubRepoName: String = "",
+    val pushToGithubOnSuccess: Boolean = false,
+    val updateTargetProjectId: String? = null,
+    val updateTargetProjectName: String? = null,
+    val existingFilesForUpdate: List<GeneratedFile> = emptyList()
+)
+
+data class StudioSettings(
+    val geminiApiKey: String = "",
+    val githubPat: String = "",
+    val githubUsername: String = "",
+    val smartFallbackEnabled: Boolean = true,
+    val defaultModelId: String = GeminiModelCatalog.DEFAULT_MODEL_ID,
+    val themePresetId: String = "obsidian_cyan",
+    val accentColorHex: Long = 0xFF00E5FFL,
+    val liquidButtonColorHex: Long = 0xFF0891B2L,
+    val glowIntensity: Float = 0.85f
+)
+
+enum class StudioTab(val label: String) {
+    BUILD("Build"),
+    PROJECTS("Projects"),
+    LIVE("Live"),
+    SETTINGS("Settings")
+}
 
 enum class LogLevel(val label: String) {
     INFO("INFO"),
     MODEL("MODEL"),
     FALLBACK("FALLBACK"),
+    SUCCESS("SUCCESS"),
     API("API"),
-    SUCCESS("OK"),
     WARN("WARN"),
-    ERROR("ERR")
+    ERROR("ERROR")
 }
 
 data class ConsoleLogEntry(
@@ -234,112 +236,6 @@ data class ConsoleLogEntry(
 data class LiquidThemePreset(
     val id: String,
     val name: String,
-    val bgTop: Long,
-    val bgMid: Long,
-    val bgBottom: Long,
-    val surfaceAlpha: Float,
-    val accentColor: Long,
-    val liquidButtonColor: Long,
-    val glowSecondary: Long
+    val accentHex: Long,
+    val buttonHex: Long
 )
-
-object ThemeCatalog {
-    val presets: List<LiquidThemePreset> = listOf(
-        LiquidThemePreset(
-            id = "cyber_liquid",
-            name = "Cyber Liquid",
-            bgTop = 0xFF060A16,
-            bgMid = 0xFF0C1530,
-            bgBottom = 0xFF090D1F,
-            surfaceAlpha = 0.62f,
-            accentColor = 0xFF00E5FF,
-            liquidButtonColor = 0xFF6C5CE7,
-            glowSecondary = 0xFF9D4EDD
-        ),
-        LiquidThemePreset(
-            id = "helium_void",
-            name = "Helium Void",
-            bgTop = 0xFF070614,
-            bgMid = 0xFF150E2E,
-            bgBottom = 0xFF0B0A1D,
-            surfaceAlpha = 0.60f,
-            accentColor = 0xFFB388FF,
-            liquidButtonColor = 0xFF00B8D4,
-            glowSecondary = 0xFFEA80FC
-        ),
-        LiquidThemePreset(
-            id = "neon_aurora",
-            name = "Neon Aurora",
-            bgTop = 0xFF041016,
-            bgMid = 0xFF06252C,
-            bgBottom = 0xFF07131D,
-            surfaceAlpha = 0.58f,
-            accentColor = 0xFF1DE9B6,
-            liquidButtonColor = 0xFF00B0FF,
-            glowSecondary = 0xFF69F0AE
-        ),
-        LiquidThemePreset(
-            id = "solar_forge",
-            name = "Solar Forge",
-            bgTop = 0xFF14080A,
-            bgMid = 0xFF281018,
-            bgBottom = 0xFF120A14,
-            surfaceAlpha = 0.60f,
-            accentColor = 0xFFFF9100,
-            liquidButtonColor = 0xFFFF1744,
-            glowSecondary = 0xFFFFD740
-        ),
-        LiquidThemePreset(
-            id = "emerald_pulse",
-            name = "Emerald Pulse",
-            bgTop = 0xFF050F0B,
-            bgMid = 0xFF092418,
-            bgBottom = 0xFF06130E,
-            surfaceAlpha = 0.60f,
-            accentColor = 0xFF00E676,
-            liquidButtonColor = 0xFF00BFA5,
-            glowSecondary = 0xFF64FFDA
-        )
-    )
-
-    val accentSwatches: List<Long> = listOf(
-        0xFF00E5FF,
-        0xFF1DE9B6,
-        0xFFB388FF,
-        0xFFFF4081,
-        0xFFFF9100,
-        0xFF00E676,
-        0xFF40C4FF,
-        0xFFFFD740
-    )
-
-    val buttonSwatches: List<Long> = listOf(
-        0xFF6C5CE7,
-        0xFF00B8D4,
-        0xFF00B0FF,
-        0xFFD500F9,
-        0xFFFF1744,
-        0xFF00BFA5,
-        0xFF2979FF,
-        0xFFFF6D00
-    )
-}
-
-data class StudioSettings(
-    val geminiApiKey: String = "",
-    val githubPat: String = "",
-    val githubUsername: String = "",
-    val smartFallbackEnabled: Boolean = true,
-    val defaultModelId: String = GeminiModelCatalog.DEFAULT_MODEL_ID,
-    val themePresetId: String = "cyber_liquid",
-    val accentColorHex: Long = 0xFF00E5FF,
-    val liquidButtonColorHex: Long = 0xFF6C5CE7,
-    val glowIntensity: Float = 0.85f
-)
-
-enum class StudioTab(val label: String) {
-    BUILD("Build"),
-    PROJECTS("Projects"),
-    LIVE("Live"),
-    SETTINGS("Settings")
-}
