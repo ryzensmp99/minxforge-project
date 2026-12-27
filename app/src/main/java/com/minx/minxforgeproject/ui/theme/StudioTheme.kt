@@ -110,7 +110,7 @@ object StudioThemeCatalog {
             bgMid = 0xFF170D32L,
             bgBottom = 0xFF0E0820L,
             accentColor = 0xFFA855F7L,
-            liquidButtonColor = 0xFF9333EAL,
+            liquidButtonColor = 0xFF7C3AEDL,
             glowSecondary = 0xFFE879F9L,
             surfaceAlpha = 0.64f
         ),
@@ -122,8 +122,8 @@ object StudioThemeCatalog {
             bgMid = 0xFF092218L,
             bgBottom = 0xFF061610L,
             accentColor = 0xFF10B981L,
-            liquidButtonColor = 0xFF14B8A6L,
-            glowSecondary = 0xFF84CC16L,
+            liquidButtonColor = 0xFF059669L,
+            glowSecondary = 0xFF34D399L,
             surfaceAlpha = 0.62f
         ),
         StudioThemePreset(
@@ -134,56 +134,56 @@ object StudioThemeCatalog {
             bgMid = 0xFF280B22L,
             bgBottom = 0xFF190717L,
             accentColor = 0xFFF43F5EL,
-            liquidButtonColor = 0xFFEC4899L,
-            glowSecondary = 0xFFA855F7L,
-            surfaceAlpha = 0.62f
+            liquidButtonColor = 0xFFE11D48L,
+            glowSecondary = 0xFFFB7185L,
+            surfaceAlpha = 0.64f
         ),
         StudioThemePreset(
             id = "solar_amber",
             name = "Solar Amber",
-            subtitle = "Volcanic bronze & solar gold",
-            bgTop = 0xFF140B04L,
+            subtitle = "Warm carbon & molten amber",
+            bgTop = 0xFF120A04L,
             bgMid = 0xFF261608L,
-            bgBottom = 0xFF170D05L,
+            bgBottom = 0xFF160D05L,
             accentColor = 0xFFF59E0BL,
-            liquidButtonColor = 0xFFF97316L,
-            glowSecondary = 0xFFFACC15L,
-            surfaceAlpha = 0.62f
+            liquidButtonColor = 0xFFD97706L,
+            glowSecondary = 0xFFFBBF24L,
+            surfaceAlpha = 0.64f
         ),
         StudioThemePreset(
             id = "arctic_frost",
             name = "Arctic Frost",
-            subtitle = "Glacial slate & crystal ice",
-            bgTop = 0xFF06111AL,
-            bgMid = 0xFF0D2233L,
-            bgBottom = 0xFF081724L,
+            subtitle = "Deep polar slate & ice blue",
+            bgTop = 0xFF040D16L,
+            bgMid = 0xFF0A1D2EL,
+            bgBottom = 0xFF061320L,
             accentColor = 0xFF38BDF8L,
-            liquidButtonColor = 0xFF0EA5E9L,
+            liquidButtonColor = 0xFF0284C7L,
             glowSecondary = 0xFF7DD3FCL,
             surfaceAlpha = 0.64f
         )
     )
 
-    val accentDotOptions: List<ColorDotOption> = listOf(
+    val accentOptions: List<ColorDotOption> = listOf(
         ColorDotOption("cyan", "Cyan", 0xFF00E5FFL),
-        ColorDotOption("sky", "Arctic", 0xFF38BDF8L),
         ColorDotOption("violet", "Violet", 0xFFA855F7L),
         ColorDotOption("emerald", "Emerald", 0xFF10B981L),
         ColorDotOption("rose", "Rose", 0xFFF43F5EL),
         ColorDotOption("amber", "Amber", 0xFFF59E0BL),
+        ColorDotOption("frost", "Frost", 0xFF38BDF8L),
         ColorDotOption("indigo", "Indigo", 0xFF6366F1L),
-        ColorDotOption("teal", "Teal", 0xFF14B8A6L)
+        ColorDotOption("fuchsia", "Fuchsia", 0xFFE879F9L)
     )
 
-    val buttonDotOptions: List<ColorDotOption> = listOf(
-        ColorDotOption("cyan_deep", "Ocean Cyan", 0xFF0891B2L),
-        ColorDotOption("arctic_blue", "Ice Blue", 0xFF0EA5E9L),
-        ColorDotOption("violet_deep", "Royal Violet", 0xFF9333EAL),
-        ColorDotOption("teal_btn", "Neon Teal", 0xFF14B8A6L),
-        ColorDotOption("pink_btn", "Synth Pink", 0xFFEC4899L),
-        ColorDotOption("orange_btn", "Solar Flame", 0xFFF97316L),
-        ColorDotOption("indigo_btn", "Indigo Pulse", 0xFF6366F1L),
-        ColorDotOption("emerald_btn", "Emerald Core", 0xFF059669L)
+    val liquidButtonOptions: List<ColorDotOption> = listOf(
+        ColorDotOption("cyan_btn", "Cyan", 0xFF0891B2L),
+        ColorDotOption("violet_btn", "Violet", 0xFF7C3AEDL),
+        ColorDotOption("emerald_btn", "Emerald", 0xFF059669L),
+        ColorDotOption("rose_btn", "Rose", 0xFFE11D48L),
+        ColorDotOption("amber_btn", "Amber", 0xFFD97706L),
+        ColorDotOption("frost_btn", "Frost", 0xFF0284C7L),
+        ColorDotOption("indigo_btn", "Indigo", 0xFF4F46E5L),
+        ColorDotOption("teal_btn", "Teal", 0xFF0D9488L)
     )
 
     fun defaultPreset(): StudioThemePreset = presets.first()
@@ -200,7 +200,7 @@ object StudioThemeState {
     private const val KEY_ANIMATED_ORBS = "animated_liquid_orbs"
     private const val KEY_LOGO_STYLE = "logo_animation_style"
     private const val KEY_TRANSITION_SPEED = "ui_transition_speed"
-    private const val KEY_GLOW_INTENSITY = "glow_intensity_live"
+    private const val KEY_GLOW_INTENSITY = "glow_intensity"
 
     @Volatile
     private var loaded = false
@@ -214,7 +214,7 @@ object StudioThemeState {
     var glowIntensity by mutableFloatStateOf(StudioThemeCatalog.DEFAULT_GLOW_INTENSITY)
         private set
 
-    var replaySplashRequest by mutableIntStateOf(0)
+    var splashReplayTrigger by mutableIntStateOf(0)
         private set
 
     fun ensureLoaded(context: Context) {
@@ -224,61 +224,30 @@ object StudioThemeState {
             try {
                 val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs = sp
+                val orbs = sp.getBoolean(KEY_ANIMATED_ORBS, true)
+                val logoStyle = LogoAnimationStyle.fromIdOrLabel(sp.getString(KEY_LOGO_STYLE, LogoAnimationStyle.PULSE.id))
+                val speed = UiTransitionSpeed.fromIdOrLabel(sp.getString(KEY_TRANSITION_SPEED, UiTransitionSpeed.SMOOTH.id))
                 animationSettings = StudioAnimationSettings(
-                    animatedLiquidOrbs = sp.getBoolean(KEY_ANIMATED_ORBS, true),
-                    logoAnimationStyle = LogoAnimationStyle.fromIdOrLabel(
-                        sp.getString(KEY_LOGO_STYLE, LogoAnimationStyle.PULSE.id)
-                    ),
-                    uiTransitionSpeed = UiTransitionSpeed.fromIdOrLabel(
-                        sp.getString(KEY_TRANSITION_SPEED, UiTransitionSpeed.SMOOTH.id)
-                    )
+                    animatedLiquidOrbs = orbs,
+                    logoAnimationStyle = logoStyle,
+                    uiTransitionSpeed = speed
                 )
-                glowIntensity = sp.getFloat(
-                    KEY_GLOW_INTENSITY,
-                    StudioThemeCatalog.DEFAULT_GLOW_INTENSITY
-                ).coerceIn(0.2f, 1.0f)
+                glowIntensity = sp.getFloat(KEY_GLOW_INTENSITY, StudioThemeCatalog.DEFAULT_GLOW_INTENSITY)
+                    .coerceIn(0.2f, 1.0f)
             } catch (e: Throwable) {
                 Log.w(TAG, "Unable to load theme animation preferences", e)
-                animationSettings = StudioAnimationSettings()
-                glowIntensity = StudioThemeCatalog.DEFAULT_GLOW_INTENSITY
             } finally {
                 loaded = true
             }
         }
     }
 
-    fun setAnimatedLiquidOrbs(context: Context, enabled: Boolean) {
-        ensureLoaded(context)
-        val updated = animationSettings.copy(animatedLiquidOrbs = enabled)
-        animationSettings = updated
-        persistAnimationSettings(context, updated)
-    }
-
-    fun setLogoAnimationStyle(context: Context, style: LogoAnimationStyle) {
-        ensureLoaded(context)
-        val updated = animationSettings.copy(logoAnimationStyle = style)
-        animationSettings = updated
-        persistAnimationSettings(context, updated)
-    }
-
-    fun setUiTransitionSpeed(context: Context, speed: UiTransitionSpeed) {
-        ensureLoaded(context)
-        val updated = animationSettings.copy(uiTransitionSpeed = speed)
-        animationSettings = updated
-        persistAnimationSettings(context, updated)
-    }
-
-    fun updateAnimationSettings(context: Context, updated: StudioAnimationSettings) {
-        ensureLoaded(context)
-        animationSettings = updated
-        persistAnimationSettings(context, updated)
-    }
-
     fun syncGlowIntensityMemoryOnly(value: Float) {
-        glowIntensity = value.coerceIn(0.2f, 1.0f)
+        val clamped = value.coerceIn(0.2f, 1.0f)
+        glowIntensity = clamped
     }
 
-    fun saveGlowIntensity(context: Context, value: Float) {
+    fun setGlowIntensity(context: Context, value: Float) {
         ensureLoaded(context)
         val clamped = value.coerceIn(0.2f, 1.0f)
         glowIntensity = clamped
@@ -291,29 +260,61 @@ object StudioThemeState {
         }
     }
 
+    fun setAnimatedLiquidOrbs(context: Context, enabled: Boolean) {
+        ensureLoaded(context)
+        animationSettings = animationSettings.copy(animatedLiquidOrbs = enabled)
+        try {
+            val sp = prefs ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = sp
+            sp.edit().putBoolean(KEY_ANIMATED_ORBS, enabled).apply()
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to persist orb animation toggle", e)
+        }
+    }
+
+    fun setLogoAnimationStyle(context: Context, style: LogoAnimationStyle) {
+        ensureLoaded(context)
+        animationSettings = animationSettings.copy(logoAnimationStyle = style)
+        try {
+            val sp = prefs ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = sp
+            sp.edit().putString(KEY_LOGO_STYLE, style.id).apply()
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to persist logo animation style", e)
+        }
+    }
+
+    fun setUiTransitionSpeed(context: Context, speed: UiTransitionSpeed) {
+        ensureLoaded(context)
+        animationSettings = animationSettings.copy(uiTransitionSpeed = speed)
+        try {
+            val sp = prefs ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = sp
+            sp.edit().putString(KEY_TRANSITION_SPEED, speed.id).apply()
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to persist UI transition speed", e)
+        }
+    }
+
     fun requestSplashReplay() {
-        replaySplashRequest += 1
+        splashReplayTrigger += 1
     }
 
-    fun resetDefaults(context: Context) {
-        val defaultAnim = StudioAnimationSettings()
-        animationSettings = defaultAnim
+    fun resetToDefaults(context: Context) {
+        ensureLoaded(context)
+        animationSettings = StudioAnimationSettings()
         glowIntensity = StudioThemeCatalog.DEFAULT_GLOW_INTENSITY
-        persistAnimationSettings(context, defaultAnim)
-        saveGlowIntensity(context, StudioThemeCatalog.DEFAULT_GLOW_INTENSITY)
-    }
-
-    private fun persistAnimationSettings(context: Context, settings: StudioAnimationSettings) {
         try {
             val sp = prefs ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
             sp.edit()
-                .putBoolean(KEY_ANIMATED_ORBS, settings.animatedLiquidOrbs)
-                .putString(KEY_LOGO_STYLE, settings.logoAnimationStyle.id)
-                .putString(KEY_TRANSITION_SPEED, settings.uiTransitionSpeed.id)
+                .putBoolean(KEY_ANIMATED_ORBS, true)
+                .putString(KEY_LOGO_STYLE, LogoAnimationStyle.PULSE.id)
+                .putString(KEY_TRANSITION_SPEED, UiTransitionSpeed.SMOOTH.id)
+                .putFloat(KEY_GLOW_INTENSITY, StudioThemeCatalog.DEFAULT_GLOW_INTENSITY)
                 .apply()
         } catch (e: Throwable) {
-            Log.w(TAG, "Failed to persist animation settings", e)
+            Log.w(TAG, "Failed to reset theme preferences", e)
         }
     }
 }
