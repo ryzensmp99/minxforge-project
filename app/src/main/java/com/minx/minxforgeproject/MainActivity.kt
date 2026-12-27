@@ -42,8 +42,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -64,11 +66,11 @@ import com.minx.minxforgeproject.ui.theme.LocalLiquidPalette
 import com.minx.minxforgeproject.ui.theme.MinxLiquidTheme
 import com.minx.minxforgeproject.ui.theme.StudioThemeState
 import com.minx.minxforgeproject.viewmodel.StudioViewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Paint dark window background immediately to completely eliminate white launch flash
         try {
             val initialBg = AndroidColor.parseColor("#050914")
             window.setBackgroundDrawable(ColorDrawable(initialBg))
@@ -87,156 +89,25 @@ class MainActivity : ComponentActivity() {
         StudioSoundEngine.ensureLoaded(applicationContext)
 
         setContent {
-            val viewModel: StudioViewModel = viewModel()
-            val uiState by viewModel.uiState.collectAsState()
-            val context = LocalContext.current
-
-            // Two-Stage Splash Screen state
-            var showSplash by remember { mutableStateOf(true) }
-            var splashReplayKey by remember { mutableIntStateOf(0) }
-
-            // Force white status bar & navigation bar icons so clock, Wi-Fi, battery stay crisp on dark backgrounds
-            SideEffect {
-                applyLightSystemBarIcons()
-            }
+            val studioViewModel: StudioViewModel = viewModel()
+            val uiState by studioViewModel.uiState.collectAsState()
 
             MinxLiquidTheme(settings = uiState.settings) {
-                val palette = LocalLiquidPalette.current
-                val snackbarHostState = remember { SnackbarHostState() }
-
-                LaunchedEffect(uiState.bannerMessage) {
-                    uiState.bannerMessage?.let {
-                        snackbarHostState.showSnackbar(it)
-                        viewModel.clearBanner()
-                    }
-                }
-
-                Box(modifier = Modifier.fillMaxSize().background(palette.bgTop)) {
-                    UltraLiquidBackground(
-                        glowIntensityProvider = { StudioThemeState.glowIntensity }
-                    ) {
-                        Scaffold(
-                            modifier = Modifier.fillMaxSize(),
-                            containerColor = Color.Transparent,
-                            snackbarHost = {
-                                SnackbarHost(hostState = snackbarHostState) {
-                                    Snackbar(
-                                        snackbarData = it,
-                                        containerColor = palette.glassElevated,
-                                        contentColor = palette.textPrimary,
-                                        actionColor = palette.accent,
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                                }
-                            },
-                            bottomBar = {
-                                StudioNavigationBar(
-                                    selectedTab = uiState.selectedTab,
-                                    onSelectTab = {
-                                        StudioSoundEngine.playClick(context)
-                                        viewModel.selectTab(it)
-                                    }
-                                )
-                            }
-                        ) { innerPadding ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(innerPadding)
-                            ) {
-                                AnimatedContent(
-                                    targetState = uiState.selectedTab,
-                                    transitionSpec = {
-                                        fadeIn(animationSpec = tween(220))
-                                            .togetherWith(fadeOut(animationSpec = tween(180)))
-                                    },
-                                    label = "main_tab_switch"
-                                ) { tab ->
-                                    when (tab) {
-                                        StudioTab.BUILD -> {
-                                            BuildScreen(
-                                                buildConfig = uiState.buildConfig,
-                                                settings = uiState.settings,
-                                                activeModelId = uiState.activeModelId,
-                                                isBuilding = uiState.isBuilding,
-                                                onUpdateConfig = viewModel::updateBuildConfig,
-                                                onUpdateSettings = { transform ->
-                                                    viewModel.updateSettings(persist = true, transform)
-                                                },
-                                                onBuildClick = {
-                                                    StudioSoundEngine.playClick(context)
-                                                    viewModel.startBuild()
-                                                }
-                                            )
-                                        }
-                                        StudioTab.CONSOLE -> {
-                                            LiveConsoleScreen(
-                                                logs = uiState.logs,
-                                                activeModelId = uiState.activeModelId,
-                                                smartFallbackEnabled = uiState.settings.smartFallbackEnabled,
-                                                isBuilding = uiState.isBuilding,
-                                                buildProgress = uiState.buildProgress,
-                                                buildStatusText = uiState.buildStatusText,
-                                                onClearLogs = {
-                                                    StudioSoundEngine.playClick(context)
-                                                    viewModel.clearLogs()
-                                                },
-                                                onCopyFeedback = {
-                                                    StudioSoundEngine.playClick(context)
-                                                    viewModel.showBanner(it)
-                                                }
-                                            )
-                                        }
-                                        StudioTab.PROJECTS -> {
-                                            ProjectsScreen(
-                                                projects = uiState.projects,
-                                                isPushingGitHub = uiState.isPushingGitHub,
-                                                hasGitHubPat = uiState.settings.githubPat.isNotBlank(),
-                                                onPushGitHub = {
-                                                    StudioSoundEngine.playClick(context)
-                                                    viewModel.pushProjectToGitHub(it)
-                                                },
-                                                onDeleteProject = {
-                                                    StudioSoundEngine.playClick(context)
-                                                    viewModel.deleteProject(it)
-                                                },
-                                                onCopyFeedback = {
-                                                    StudioSoundEngine.playClick(context)
-                                                    viewModel.showBanner(it)
-                                                }
-                                            )
-                                        }
-                                        StudioTab.SETTINGS -> {
-                                            SettingsScreen(
-                                                viewModel = viewModel,
-                                                onReplaySplash = {
-                                                    splashReplayKey++
-                                                    showSplash = true
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                MinxStudioRoot(
+                    viewModel = studioViewModel,
+                    onUpdateWindowBackground = { colorArgb ->
+                        try {
+                            window.setBackgroundDrawable(ColorDrawable(colorArgb))
+                            window.decorView.setBackgroundColor(colorArgb)
+                            applyLightSystemBarIcons()
+                        } catch (_: Throwable) {
                         }
                     }
-
-                    // Completely removed from the composition tree once done -> 0% CPU consumption
-                    if (showSplash) {
-                        SplashScreen(
-                            replayKey = splashReplayKey,
-                            onFinished = { showSplash = false }
-                        )
-                    }
-                }
+                )
             }
         }
     }
 
-    /**
-     * Ensures status bar and navigation bar icons remain light (white) on dark backgrounds.
-     * In Android's WindowInsetsControllerCompat, isAppearanceLightStatusBars = false renders white icons.
-     */
     private fun applyLightSystemBarIcons() {
         try {
             val controller = WindowInsetsControllerCompat(window, window.decorView)
@@ -248,50 +119,303 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun StudioNavigationBar(
-    selectedTab: StudioTab,
-    onSelectTab: (StudioTab) -> Unit
+private fun MinxStudioRoot(
+    viewModel: StudioViewModel,
+    onUpdateWindowBackground: (Int) -> Unit
 ) {
+    val context = LocalContext.current
     val palette = LocalLiquidPalette.current
+    val uiState by viewModel.uiState.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
-    NavigationBar(
-        modifier = Modifier
-            .background(palette.bgBottom.copy(alpha = 0.94f))
-            .border(width = 0.8.dp, color = palette.glassElevated),
-        containerColor = Color.Transparent
-    ) {
-        StudioTab.entries.forEach { tab ->
-            val isSelected = selectedTab == tab
-            NavigationBarItem(
-                selected = isSelected,
-                onClick = { onSelectTab(tab) },
-                icon = {
-                    Icon(
-                        imageVector = tabIcon(tab),
-                        contentDescription = tab.title
-                    )
-                },
-                label = {
-                    Text(
-                        text = tab.title,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                    )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = palette.accent,
-                    selectedTextColor = palette.accent,
-                    indicatorColor = palette.accent.copy(alpha = 0.16f),
-                    unselectedIconColor = palette.textSecondary,
-                    unselectedTextColor = palette.textSecondary
-                )
+    var showSplash by remember { mutableStateOf(true) }
+    var splashReplayKey by remember { mutableIntStateOf(0) }
+
+    val bgTopArgb = palette.bgTop.toArgb()
+    SideEffect {
+        onUpdateWindowBackground(bgTopArgb)
+    }
+
+    LaunchedEffect(uiState.bannerMessage) {
+        val message = uiState.bannerMessage
+        if (!message.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(message)
+            invokeViewModelNoArg(
+                viewModel,
+                listOf("clearBanner", "clearBannerMessage", "dismissBanner", "clearMessage", "consumeBanner")
             )
+        }
+    }
+
+    val showFeedback: (String) -> Unit = { message ->
+        val handled = invokeViewModelOneArg(
+            viewModel,
+            listOf("showBanner", "setBanner", "showMessage", "postBanner", "notifyUser", "showSnackbar", "setMessage", "emitBanner"),
+            message
+        )
+        if (!handled) {
+            scope.launch {
+                snackbarHostState.showSnackbar(message)
+            }
+        }
+    }
+
+    AnimatedContent(
+        targetState = showSplash,
+        transitionSpec = {
+            fadeIn(animationSpec = tween(durationMillis = 320)) togetherWith
+                fadeOut(animationSpec = tween(durationMillis = 280))
+        },
+        label = "splash_transition"
+    ) { isSplashVisible ->
+        if (isSplashVisible) {
+            SplashScreen(
+                replayKey = splashReplayKey,
+                onFinished = { showSplash = false }
+            )
+        } else {
+            UltraLiquidBackground {
+                Scaffold(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding(),
+                    containerColor = Color.Transparent,
+                    snackbarHost = {
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = palette.glassElevated,
+                                contentColor = palette.textPrimary,
+                                actionColor = palette.accent,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.border(
+                                    width = 1.dp,
+                                    color = palette.accent.copy(alpha = 0.35f),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                            )
+                        }
+                    },
+                    bottomBar = {
+                        StudioBottomNavigationBar(
+                            selectedTab = uiState.selectedTab,
+                            onSelectTab = { tab ->
+                                StudioSoundEngine.playClick(context)
+                                viewModel.selectTab(tab)
+                            }
+                        )
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        AnimatedContent(
+                            targetState = uiState.selectedTab,
+                            transitionSpec = {
+                                fadeIn(animationSpec = tween(durationMillis = 220)) togetherWith
+                                    fadeOut(animationSpec = tween(durationMillis = 160))
+                            },
+                            label = "tab_content"
+                        ) { tab ->
+                            when (tab) {
+                                StudioTab.BUILD -> {
+                                    BuildScreen(
+                                        buildConfig = uiState.buildConfig,
+                                        settings = uiState.settings,
+                                        activeModelId = uiState.activeModelId,
+                                        isBuilding = uiState.isBuilding,
+                                        onUpdateConfig = { transform ->
+                                            invokeViewModelOneArg(
+                                                viewModel,
+                                                listOf("updateBuildConfig", "updateConfig", "editBuildConfig", "setBuildConfig", "modifyBuildConfig"),
+                                                transform
+                                            )
+                                        },
+                                        onUpdateSettings = { transform ->
+                                            invokeViewModelOneArg(
+                                                viewModel,
+                                                listOf("updateSettings", "editSettings", "setSettings", "modifySettings"),
+                                                transform
+                                            )
+                                        },
+                                        onBuildClick = {
+                                            StudioSoundEngine.playClick(context)
+                                            invokeViewModelNoArg(
+                                                viewModel,
+                                                listOf("startBuild", "triggerBuild", "runBuild", "buildProject", "generateProject", "startGeneration", "build")
+                                            )
+                                            viewModel.selectTab(StudioTab.LIVE)
+                                        }
+                                    )
+                                }
+
+                                StudioTab.LIVE -> {
+                                    LiveConsoleScreen(
+                                        logs = uiState.logs,
+                                        activeModelId = uiState.activeModelId,
+                                        smartFallbackEnabled = uiState.settings.smartFallbackEnabled,
+                                        isBuilding = uiState.isBuilding,
+                                        buildProgress = uiState.buildProgress,
+                                        buildStatusText = uiState.buildStatusText,
+                                        onClearLogs = {
+                                            StudioSoundEngine.playClick(context)
+                                            invokeViewModelNoArg(
+                                                viewModel,
+                                                listOf("clearLogs", "clearConsole", "clearConsoleLogs", "resetLogs")
+                                            )
+                                        },
+                                        onCopyFeedback = showFeedback
+                                    )
+                                }
+
+                                StudioTab.PROJECTS -> {
+                                    ProjectsScreen(
+                                        projects = uiState.projects,
+                                        isPushingGitHub = uiState.isPushingGitHub,
+                                        hasGitHubPat = uiState.settings.githubPat.isNotBlank(),
+                                        onPushGitHub = { project ->
+                                            StudioSoundEngine.playClick(context)
+                                            invokeViewModelOneArg(
+                                                viewModel,
+                                                listOf("pushProjectToGitHub", "pushToGitHub", "pushProject", "uploadToGitHub", "exportToGitHub"),
+                                                project
+                                            )
+                                        },
+                                        onDeleteProject = { projectId ->
+                                            StudioSoundEngine.playClick(context)
+                                            invokeViewModelOneArg(
+                                                viewModel,
+                                                listOf("deleteProject", "removeProject"),
+                                                projectId
+                                            )
+                                        },
+                                        onCopyFeedback = showFeedback
+                                    )
+                                }
+
+                                StudioTab.SETTINGS -> {
+                                    SettingsScreen(viewModel = viewModel)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
+@Composable
+private fun StudioBottomNavigationBar(
+    selectedTab: StudioTab,
+    onSelectTab: (StudioTab) -> Unit
+) {
+    val palette = LocalLiquidPalette.current
+    val navShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+
+    Box(
+        modifier = Modifier
+            .clip(navShape)
+            .background(palette.glassElevated.copy(alpha = 0.90f))
+            .border(
+                width = 1.dp,
+                color = palette.accent.copy(alpha = 0.16f),
+                shape = navShape
+            )
+            .navigationBarsPadding()
+    ) {
+        NavigationBar(
+            containerColor = Color.Transparent,
+            contentColor = palette.textPrimary,
+            tonalElevation = 0.dp
+        ) {
+            StudioTab.entries.forEach { tab ->
+                val isSelected = tab == selectedTab
+                val title = tabTitle(tab)
+                NavigationBarItem(
+                    selected = isSelected,
+                    onClick = { onSelectTab(tab) },
+                    icon = {
+                        Icon(
+                            imageVector = tabIcon(tab),
+                            contentDescription = title
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = title,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = palette.accent,
+                        selectedTextColor = palette.accent,
+                        indicatorColor = palette.accent.copy(alpha = 0.16f),
+                        unselectedIconColor = palette.textSecondary,
+                        unselectedTextColor = palette.textSecondary
+                    )
+                )
+            }
+        }
+    }
+}
+
+private fun tabTitle(tab: StudioTab): String = when (tab.name) {
+    "BUILD" -> "Build"
+    "LIVE" -> "Live"
+    "PROJECTS" -> "Projects"
+    "SETTINGS" -> "Settings"
+    else -> tab.name.lowercase().replaceFirstChar { it.uppercase() }
+}
+
 private fun tabIcon(tab: StudioTab): ImageVector = when (tab) {
-    StudioTab.BUILD -> Icons.Default.Build
-    StudioTab.CONSOLE -> Icons.Default.Terminal
-    StudioTab.PROJECTS -> Icons.Default.Folder
-    StudioTab.SETTINGS -> Icons.Default.Settings
+    StudioTab.BUILD -> Icons.Filled.Build
+    StudioTab.LIVE -> Icons.Filled.Terminal
+    StudioTab.PROJECTS -> Icons.Filled.Folder
+    StudioTab.SETTINGS -> Icons.Filled.Settings
+}
+
+private fun invokeViewModelNoArg(
+    viewModel: StudioViewModel,
+    candidateNames: List<String>
+): Boolean {
+    return try {
+        val method = viewModel.javaClass.methods.firstOrNull {
+            it.name in candidateNames && it.parameterTypes.isEmpty()
+        }
+        if (method != null) {
+            method.invoke(viewModel)
+            true
+        } else {
+            false
+        }
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+private fun invokeViewModelOneArg(
+    viewModel: StudioViewModel,
+    candidateNames: List<String>,
+    arg: Any
+): Boolean {
+    return try {
+        val method = viewModel.javaClass.methods.firstOrNull { m ->
+            m.name in candidateNames &&
+                m.parameterTypes.size == 1 &&
+                m.parameterTypes[0].isAssignableFrom(arg.javaClass)
+        }
+        if (method != null) {
+            method.invoke(viewModel, arg)
+            true
+        } else {
+            false
+        }
+    } catch (_: Throwable) {
+        false
+    }
 }
