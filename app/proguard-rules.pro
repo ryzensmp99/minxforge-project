@@ -1,0 +1,4 @@
+-keepattributes Signature
+-keepattributes *Annotation*
+-keep class com.minx.minxforgeproject.model.** { *; }
+-dontwarn org.json.**
