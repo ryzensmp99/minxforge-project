@@ -3,6 +3,7 @@ package com.minx.minxforgeproject.network
 import com.minx.minxforgeproject.model.GeminiModelCatalog
 import com.minx.minxforgeproject.model.GeneratedFile
 import com.minx.minxforgeproject.model.LogLevel
+import com.minx.minxforgeproject.parser.ProjectParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -29,11 +30,20 @@ data class GeminiPingResult(
     val message: String
 )
 
+private data class AttemptResult(
+    val ok: Boolean,
+    val statusCode: Int,
+    val text: String,
+    val errorMessage: String? = null,
+    val reasonTag: String = "UNKNOWN"
+)
+
 object GeminiClient {
 
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
-    private const val CONNECT_TIMEOUT_MS = 20_000
-    private const val READ_TIMEOUT_MS = 60_000
+    private const val CONNECT_TIMEOUT_MS = 25_000
+    private const val READ_TIMEOUT_MS = 75_000
+    private const val MAX_CONTINUATION_STEPS = 2
 
     suspend fun testConnection(
         apiKey: String,
@@ -124,35 +134,64 @@ object GeminiClient {
                 apiKey = cleanKey,
                 modelId = spec.id,
                 prompt = prompt,
-                temperature = 0.25
+                temperature = 0.2
             )
 
-            if (attempt.ok && attempt.text.isNotBlank()) {
-                val parsedFiles = parseGeneratedFiles(attempt.text)
-                onLog(
-                    LogLevel.SUCCESS,
-                    "Model ${spec.id} returned ${parsedFiles.size} file(s)."
-                )
-                return@withContext GeminiGenerationResult(
-                    success = true,
-                    modelUsed = spec.id,
-                    rawText = attempt.text,
-                    files = parsedFiles,
-                    attemptedModels = attempted
-                )
+            if (attempt.ok) {
+                var accumulatedFiles = ProjectParser.parseFiles(attempt.text)
+                var combinedRaw = attempt.text
+
+                // Safe Auto-Continuation Loop if response was cut off
+                var continuationStep = 0
+                while (ProjectParser.isResponseTruncated(combinedRaw) && continuationStep < MAX_CONTINUATION_STEPS) {
+                    continuationStep++
+                    onLog(LogLevel.FALLBACK, "[FALLBACK] Response truncated—continuing remaining files (pass $continuationStep)...")
+                    
+                    val existingPaths = accumulatedFiles.map { it.path }.joinToString(", ")
+                    val continuePrompt = "CONTINUATION: The previous response ended abruptly. Already received files: [$existingPaths]. Output ONLY the remaining files in the identical JSON format {\"files\": [{\"path\": \"...\", \"content\": \"...\"}]}. Do NOT repeat already completed files. Continue:"
+                    
+                    val contAttempt = executeGenerateContent(
+                        apiKey = cleanKey,
+                        modelId = spec.id,
+                        prompt = continuePrompt,
+                        temperature = 0.2
+                    )
+                    if (contAttempt.ok) {
+                        val newFiles = ProjectParser.parseFiles(contAttempt.text)
+                        if (newFiles.isNotEmpty()) {
+                            combinedRaw += "\n" + contAttempt.text
+                            val merged = (accumulatedFiles + newFiles)
+                            accumulatedFiles = ProjectParser.sanitizeAndDeduplicate(merged)
+                            onLog(LogLevel.INFO, "Appended ${newFiles.size} continued file(s). Total so far: ${accumulatedFiles.size}.")
+                        } else {
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                }
+
+                if (accumulatedFiles.isNotEmpty()) {
+                    onLog(LogLevel.SUCCESS, "${spec.id} generated ${accumulatedFiles.size} workspace file(s).")
+                    return@withContext GeminiGenerationResult(
+                        success = true,
+                        modelUsed = spec.id,
+                        rawText = combinedRaw,
+                        files = accumulatedFiles,
+                        attemptedModels = attempted
+                    )
+                } else {
+                    onLog(LogLevel.WARN, "${spec.id} returned response without valid file blocks.")
+                }
             }
 
-            lastError = attempt.errorMessage ?: "HTTP ${attempt.statusCode} error"
-            val canSwitch = smartFallback && idx < candidates.lastIndex && shouldFallback(attempt)
-            if (canSwitch) {
+            lastError = attempt.errorMessage ?: "HTTP ${attempt.statusCode}"
+            if (smartFallback && idx < candidates.lastIndex && shouldFallback(attempt)) {
                 val next = candidates[idx + 1]
-                onLog(
-                    LogLevel.FALLBACK,
-                    "${spec.id} hit ${attempt.reasonTag}. Auto-switching -> ${next.id}"
-                )
+                onLog(LogLevel.FALLBACK, "${spec.id} failure (${attempt.reasonTag}). Smart Fallback -> ${next.id}")
             } else {
-                onLog(LogLevel.ERROR, "${spec.id} stopped: $lastError")
-                break
+                onLog(LogLevel.ERROR, "${spec.id} failed: $lastError")
+                if (!smartFallback || !shouldFallback(attempt)) break
             }
         }
 
@@ -166,27 +205,10 @@ object GeminiClient {
         )
     }
 
-    private data class HttpAttempt(
-        val ok: Boolean,
-        val statusCode: Int,
-        val text: String = "",
-        val errorMessage: String? = null,
-        val timedOut: Boolean = false,
-        val reasonTag: String = "ERROR"
-    )
-
-    private fun shouldFallback(attempt: HttpAttempt): Boolean {
-        if (attempt.timedOut) return true
-        if (attempt.statusCode in setOf(404, 408, 429, 500, 502, 503, 504)) return true
-        val msg = (attempt.errorMessage ?: "").lowercase()
-        return msg.contains("quota") ||
-            msg.contains("rate") ||
-            msg.contains("overload") ||
-            msg.contains("timeout") ||
-            msg.contains("temporarily") ||
-            msg.contains("unavailable") ||
-            msg.contains("resource_exhausted") ||
-            msg.contains("not found")
+    private fun shouldFallback(attempt: AttemptResult): Boolean {
+        if (attempt.statusCode in listOf(404, 429, 500, 502, 503, 504)) return true
+        val tag = attempt.reasonTag
+        return tag in listOf("TIMEOUT", "RATE_LIMIT", "OVERLOAD", "MODEL_NOT_FOUND", "NETWORK_ERROR", "EMPTY_RESPONSE")
     }
 
     private fun executeGenerateContent(
@@ -194,171 +216,81 @@ object GeminiClient {
         modelId: String,
         prompt: String,
         temperature: Double
-    ): HttpAttempt {
-        var conn: HttpURLConnection? = null
+    ): AttemptResult {
+        var connection: HttpURLConnection? = null
         return try {
-            val url = URL("$BASE_URL/$modelId:generateContent?key=$apiKey")
-            conn = (url.openConnection() as HttpURLConnection).apply {
+            val endpoint = "$BASE_URL/$modelId:generateContent?key=$apiKey"
+            val url = URL(endpoint)
+            connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("User-Agent", "MinxAIStudio/2.0")
             }
 
-            val body = JSONObject().apply {
-                put(
-                    "contents",
-                    JSONArray().put(
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(JSONObject().put("text", prompt))
-                        )
-                    )
-                )
-                put(
-                    "generationConfig",
-                    JSONObject().apply {
-                        put("temperature", temperature)
-                        put("maxOutputTokens", 8192)
-                    }
-                )
-            }
-
-            conn.outputStream.use { os ->
-                os.write(body.toString().toByteArray(StandardCharsets.UTF_8))
-                os.flush()
-            }
-
-            val status = conn.responseCode
-            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-            val rawResponse = if (stream != null) {
-                BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { it.readText() }
-            } else {
-                ""
-            }
-
-            if (status in 200..299) {
-                val text = extractCandidateText(rawResponse)
-                if (text.isBlank()) {
-                    HttpAttempt(
-                        ok = false,
-                        statusCode = status,
-                        errorMessage = "Empty response content from $modelId",
-                        reasonTag = "EMPTY"
-                    )
-                } else {
-                    HttpAttempt(ok = true, statusCode = status, text = text, reasonTag = "OK")
+            val requestBody = JSONObject().apply {
+                val partsArray = JSONArray().apply {
+                    put(JSONObject().put("text", prompt))
                 }
-            } else {
-                val apiErr = extractErrorMessage(rawResponse).ifBlank { "HTTP $status" }
-                val tag = when (status) {
-                    429 -> "429 RATE LIMIT"
-                    503 -> "503 OVERLOADED"
-                    504, 408 -> "$status TIMEOUT"
-                    404 -> "404 MODEL UNAVAILABLE"
-                    else -> "HTTP $status"
+                val contentsArray = JSONArray().apply {
+                    put(JSONObject().put("parts", partsArray))
                 }
-                HttpAttempt(
-                    ok = false,
-                    statusCode = status,
-                    errorMessage = apiErr,
-                    reasonTag = tag
-                )
+                put("contents", contentsArray)
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", temperature)
+                    put("maxOutputTokens", 8192)
+                })
             }
-        } catch (e: SocketTimeoutException) {
-            HttpAttempt(
-                ok = false,
-                statusCode = 408,
-                errorMessage = "Request timed out: ${e.message ?: "timeout"}",
-                timedOut = true,
-                reasonTag = "TIMEOUT"
-            )
-        } catch (e: Throwable) {
-            HttpAttempt(
-                ok = false,
-                statusCode = -1,
-                errorMessage = e.message ?: e.javaClass.simpleName,
-                timedOut = e.message?.contains("timeout", ignoreCase = true) == true,
-                reasonTag = "NETWORK ERROR"
-            )
-        } finally {
-            try {
-                conn?.disconnect()
-            } catch (_: Throwable) {
+
+            connection.outputStream.use {
+                it.write(requestBody.toString().toByteArray(StandardCharsets.UTF_8))
+                it.flush()
             }
-        }
-    }
 
-    private fun extractCandidateText(rawJson: String): String {
-        return try {
-            val root = JSONObject(rawJson)
-            val candidates = root.optJSONArray("candidates") ?: return ""
-            val first = candidates.optJSONObject(0) ?: return ""
-            val content = first.optJSONObject("content") ?: return ""
-            val parts = content.optJSONArray("parts") ?: return ""
-            val sb = StringBuilder()
-            for (i in 0 until parts.length()) {
-                val p = parts.optJSONObject(i) ?: continue
-                sb.append(p.optString("text", ""))
-            }
-            sb.toString().trim()
-        } catch (_: Throwable) {
-            ""
-        }
-    }
+            val statusCode = connection.responseCode
+            val stream = if (statusCode in 200..299) connection.inputStream else connection.errorStream
+            val responseString = stream?.bufferedReader()?.use(BufferedReader::readText) ?: ""
 
-    private fun extractErrorMessage(rawJson: String): String {
-        return try {
-            val root = JSONObject(rawJson)
-            val error = root.optJSONObject("error") ?: return rawJson.take(220)
-            error.optString("message", rawJson.take(220))
-        } catch (_: Throwable) {
-            rawJson.take(220)
-        }
-    }
-
-    fun parseGeneratedFiles(rawText: String): List<GeneratedFile> {
-        val cleaned = rawText.trim()
-        val jsonCandidate = tryExtractJsonObject(cleaned)
-        if (jsonCandidate != null) {
-            try {
-                val obj = JSONObject(jsonCandidate)
-                val filesArr = obj.optJSONArray("files")
-                if (filesArr != null && filesArr.length() > 0) {
-                    val parsed = mutableListOf<GeneratedFile>()
-                    for (i in 0 until filesArr.length()) {
-                        val fObj = filesArr.optJSONObject(i) ?: continue
-                        val path = fObj.optString("path", "").trim()
-                        val content = fObj.optString("content", "")
-                        if (path.isNotBlank()) {
-                            parsed.add(GeneratedFile(path, content))
+            if (statusCode in 200..299) {
+                val root = JSONObject(responseString)
+                val candidates = root.optJSONArray("candidates")
+                if (candidates != null && candidates.length() > 0) {
+                    val first = candidates.getJSONObject(0)
+                    val content = first.optJSONObject("content")
+                    val parts = content?.optJSONArray("parts")
+                    val textBuilder = StringBuilder()
+                    if (parts != null) {
+                        for (i in 0 until parts.length()) {
+                            val p = parts.getJSONObject(i)
+                            textBuilder.append(p.optString("text", ""))
                         }
                     }
-                    if (parsed.isNotEmpty()) return parsed
+                    val finalText = textBuilder.toString()
+                    if (finalText.isNotBlank()) {
+                        AttemptResult(true, statusCode, finalText)
+                    } else {
+                        AttemptResult(false, statusCode, "", "Empty text returned", "EMPTY_RESPONSE")
+                    }
+                } else {
+                    AttemptResult(false, statusCode, "", "No candidates found in response", "EMPTY_RESPONSE")
                 }
-            } catch (_: Throwable) {
-            }
-        }
-        return listOf(
-            GeneratedFile(
-                path = "GENERATED_BLUEPRINT.md",
-                content = cleaned
-            )
-        )
-    }
-
-    private fun tryExtractJsonObject(text: String): String? {
-        return try {
-            val start = text.indexOf('{')
-            val end = text.lastIndexOf('}')
-            if (start >= 0 && end > start) {
-                text.substring(start, end + 1)
             } else {
-                null
+                val tag = when (statusCode) {
+                    404 -> "MODEL_NOT_FOUND"
+                    429 -> "RATE_LIMIT"
+                    in 500..599 -> "OVERLOAD"
+                    else -> "HTTP_$statusCode"
+                }
+                AttemptResult(false, statusCode, "", responseString.take(240), tag)
             }
-        } catch (_: Throwable) {
-            null
+        } catch (e: SocketTimeoutException) {
+            AttemptResult(false, -1, "", "Request timed out", "TIMEOUT")
+        } catch (e: Throwable) {
+            AttemptResult(false, -1, "", e.message ?: e.javaClass.simpleName, "NETWORK_ERROR")
+        } finally {
+            connection?.disconnect()
         }
     }
 }
