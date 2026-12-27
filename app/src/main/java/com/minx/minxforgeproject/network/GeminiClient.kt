@@ -4,6 +4,7 @@ import com.minx.minxforgeproject.engine.GeminiEngine
 import com.minx.minxforgeproject.engine.MinxForgeConfigStore
 import com.minx.minxforgeproject.model.GeneratedFile
 import com.minx.minxforgeproject.model.LogLevel
+import com.minx.minxforgeproject.model.WorkspaceConfigStore
 
 data class GeminiGenerationResult(
     val success: Boolean,
@@ -22,6 +23,10 @@ data class GeminiPingResult(
 
 object GeminiClient {
 
+    const val CONNECT_TIMEOUT_SECONDS: Int = GeminiEngine.CONNECT_TIMEOUT_MS / 1000
+    const val READ_TIMEOUT_SECONDS: Int = GeminiEngine.READ_TIMEOUT_MS / 1000
+    const val WRITE_TIMEOUT_SECONDS: Int = GeminiEngine.WRITE_TIMEOUT_MS / 1000
+
     suspend fun testConnection(
         apiKey: String,
         preferredModelId: String,
@@ -30,9 +35,10 @@ object GeminiClient {
     ): GeminiPingResult {
         val effectiveRetries = MinxForgeConfigStore.config.value.maxRetryAttempts
         val effectiveFallback = smartFallback && MinxForgeConfigStore.config.value.autoFallbackEnabled
+        val safeModel = GeminiEngine.sanitizePreferredModel(preferredModelId)
         val outcome = GeminiEngine.ping(
             apiKey = apiKey,
-            preferredModelId = MinxForgeConfigStore.sanitizeModelId(preferredModelId),
+            preferredModelId = safeModel,
             autoFallbackEnabled = effectiveFallback,
             maxRetryAttempts = effectiveRetries,
             onLog = onLog
@@ -52,17 +58,33 @@ object GeminiClient {
         onModelActive: (String) -> Unit,
         onLog: (LogLevel, String) -> Unit
     ): GeminiGenerationResult {
-        val effectiveRetries = MinxForgeConfigStore.config.value.maxRetryAttempts
-        val effectiveFallback = smartFallback && MinxForgeConfigStore.config.value.autoFallbackEnabled
+        val masterConfig = MinxForgeConfigStore.config.value
+        val effectiveRetries = masterConfig.maxRetryAttempts.coerceAtLeast(GeminiEngine.FALLBACK_ORDER.size)
+        val effectiveFallback = smartFallback && masterConfig.autoFallbackEnabled
+        val safeModel = GeminiEngine.sanitizePreferredModel(preferredModelId.ifBlank { masterConfig.primaryModelId })
+
+        val workspaceAppendix = WorkspaceConfigStore.buildPromptAppendix()
+        val enrichedPrompt = if (workspaceAppendix.isNotBlank()) {
+            "$prompt\n\n$workspaceAppendix"
+        } else {
+            prompt
+        }
+
+        onLog(
+            LogLevel.INFO,
+            "GeminiClient ready | Primary: $safeModel | Auto-Fallback: ${if (effectiveFallback) "ON" else "OFF"} | Auto-Fix: ${if (masterConfig.autoFixOnBuildError) "ON" else "OFF"} | Timeouts: ${CONNECT_TIMEOUT_SECONDS}s/${READ_TIMEOUT_SECONDS}s/${WRITE_TIMEOUT_SECONDS}s"
+        )
+
         val outcome = GeminiEngine.generateProject(
             apiKey = apiKey,
-            preferredModelId = MinxForgeConfigStore.sanitizeModelId(preferredModelId),
+            preferredModelId = safeModel,
             autoFallbackEnabled = effectiveFallback,
-            prompt = prompt,
+            prompt = enrichedPrompt,
             maxRetryAttempts = effectiveRetries,
             onModelActive = onModelActive,
             onLog = onLog
         )
+
         return GeminiGenerationResult(
             success = outcome.success,
             modelUsed = outcome.modelUsed,
