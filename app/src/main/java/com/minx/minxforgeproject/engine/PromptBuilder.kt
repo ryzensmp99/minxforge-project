@@ -58,6 +58,7 @@ object PromptBuilder {
         sb.append("1. Never generate a GENERATED_BLUEPRINT.md or summary-only stub.\n")
         sb.append("2. Never omit code with placeholders like '// TODO', '...', or '// rest of implementation'.\n")
         sb.append("3. Include full build scripts (pom.xml, build.gradle.kts, fabric.mod.json, plugin.yml, install.sh, AndroidManifest.xml, etc.) matching the selected runtime and versions.\n")
+        sb.append("4. Include a GitHub Actions workflow (.github/workflows/build.yml) configured for the exact selected Java/Android/Build toolchain.\n")
 
         return sb.toString()
     }
@@ -86,29 +87,38 @@ object PromptBuilder {
                 append("- Build a complete Minecraft server plugin matching the selected Platform (Paper/Spigot/Purpur/Bukkit/Velocity/BungeeCord/Folia), Build Tool (Maven/Gradle), and hooked APIs (Vault/PlaceholderAPI/LuckPerms/WorldGuard/EssentialsX/ProtocolLib).\n")
                 append("- Enforce exact Java runtime compatibility: Java 21 for 1.21-1.21.11, Java 25 for 26.1-26.3, Java 27 for >26.3/Latest, and Java 17 for legacy <1.21.\n")
                 if (isUniversalMc) {
-                    append("- UNIVERSAL CROSS-VERSION MODE: Set api-version: '1.21' in plugin.yml/paper-plugin.yml and guard newer 1.21.x / 26.x API calls with safe reflection/class-presence checks so a single JAR runs cleanly across 1.21+ and 26.x.")
-                } else {
-                    append("- Match plugin.yml/paper-plugin.yml api-version and dependency coordinates precisely to the selected Minecraft and Java versions.")
+                    append("- UNIVERSAL CROSS-VERSION MODE: Set api-version: '1.21' in plugin.yml/paper-plugin.yml and guard newer 1.21.x / 26.x API calls with safe reflection/class-presence checks so a single JAR runs cleanly across 1.21+ and 26.x.\n")
                 }
+                append("- For Folia, use RegionScheduler / AsyncScheduler instead of global BukkitRunnable where appropriate.\n")
+                append("- Include full plugin.yml (or velocity-plugin.json / bungee.yml), config.yml, commands with tab-completion, permissions, listeners, and pom.xml or build.gradle.kts.")
             }
+
             BuildMode.MOD -> buildString {
-                append("- Build a complete Minecraft mod matching the selected Mod Loader (Fabric/Forge/NeoForge/Quilt) and Environment (Client/Server/Both).\n")
-                append("- Match Fabric Loader, Fabric API, Loom/Gradle toolchain, Mixin configs, and ModMenu integration to the exact MC version (1.21-1.21.11 on Java 21, 26.1-26.3 on Java 25, >26.3 on Java 27).\n")
+                append("- Build a complete Minecraft mod matching the selected Mod Loader (Fabric, Forge, NeoForge, Quilt) and Environment (Client, Server, Both).\n")
+                append("- Match Fabric Loader & Fabric API / Forge / NeoForge dependency versions dynamically to the selected Minecraft version (1.21-1.21.11 on Java 21, 26.1-26.3 on Java 25, >26.3/Latest on Java 27, <1.21 on Java 17).\n")
                 if (isUniversalMc) {
-                    append("- UNIVERSAL CROSS-VERSION MODE: Use version-safe ranges in fabric.mod.json/mods.toml and reflection/compatibility shims for cross-version stability.")
+                    append("- UNIVERSAL CROSS-VERSION MODE: Declare wide compatible version ranges in fabric.mod.json/neoforge.mods.toml and guard version-specific registries/rendering hooks safely.\n")
                 }
+                append("- Include full Mixin configuration JSON and Mixin classes, ModMenu integration when enabled, gradle.properties, build.gradle, and complete mod entrypoint & features.")
             }
+
             BuildMode.APP -> buildString {
-                append("- If Android App mode: generate full Kotlin + Jetpack Compose (or Java XML / WebView) project with Material 3 UI, Gradle build files, AndroidManifest.xml, and Firebase/API integration ready for one-click APK build.\n")
-                append("- If 3D/2D Game mode: generate complete playable project for the selected engine (Godot / Unity-ready / LibGDX / WebGL Three.js) and genre, implementing all enabled realism presets (PBR Materials, Soft Shadows, HDRI Lighting, Planar Reflections, Volumetric Fog, Particle System, Color Grading), touch controls, offline AI bots, and multiplayer hooks.")
+                append("- Follow the selected App Sub-Mode strictly:\n")
+                append("  * Android App: Use the chosen stack (Kotlin + Jetpack Compose / Java XML / WebView) with Material 3 UI, complete AndroidManifest.xml, Gradle scripts (build.gradle.kts, settings.gradle.kts, gradle.properties), Firebase/API scaffolding if selected, and ready-to-compile APK structure.\n")
+                append("  * 3D/2D Game: Target the chosen Engine (Godot, Unity-ready, LibGDX, WebGL/Three.js) and Genre (Car Racing, Open-World Survival, Action, 2D Arcade). Implement all enabled Realism Presets (PBR Materials, Soft Shadows, HDRI Lighting, Planar Reflections, Volumetric Fog, Particle System, Color Grading), responsive Touch Controls, Offline AI Bots, and Multiplayer/Netcode hooks as configured.")
             }
+
             BuildMode.SCRIPT -> buildString {
-                append("- Generate production-grade automation scripts (install.sh Bash installer, MinxPanel/Pterodactyl setup, Docker/Compose, Python/Node bots, tmux keepalive/auto-restart) tailored to the selected OS (Ubuntu/Debian, Termux, GitHub Codespaces) and tunnel (Playit.gg, Cloudflare, ngrok).\n")
-                append("- Include strict error handling (set -euo pipefail), dependency checks, and clear execution instructions.")
+                append("- Build a production-grade automation script suite targeting the selected Template (install.sh Bash Installer, MinxPanel/Pterodactyl Setup, Docker/Compose, Python/Node Bot, or tmux Keepalive/Auto-Restart).\n")
+                append("- Target the chosen OS (Ubuntu/Debian, Termux, GitHub Codespaces) with idempotent dependency checks, error trapping (`set -euo pipefail`), logging, systemd/tmux keepalive service setup, and configured Tunnel integration (Playit.gg, Cloudflare Tunnel, or ngrok).\n")
+                append("- Include README.md with exact one-line install and management commands.")
             }
+
             BuildMode.LAUNCHER -> buildString {
-                append("- Build a custom standalone Android Minecraft launcher edition based on the selected engine (PojavLauncher / ZalithLauncher / Horizon-style lightweight), supporting MC 1.21-1.21.11 (Java 21), 26.1-26.3 (Java 25), Latest (Java 27), and Java 17 legacy.\n")
-                append("- Include JVM GC presets, dynamic RAM allocation, custom touch control layout editor, Ely.by skin/auth support, modpack/shader loader, and FPS boost presets.")
+                append("- Build a complete standalone custom Android Minecraft Launcher ('My Edition') modeled on the selected Base Engine (PojavLauncher / ZalithLauncher / Horizon-style lightweight).\n")
+                append("- Support the selected MC Version target (1.21-1.21.11 on Java 21, 26.1-26.3 on Java 25, Latest on Java 27, or Universal) and Java 17/21/25/27 runtime selector.\n")
+                append("- Include JVM Garbage Collector preset configuration, dynamic RAM allocation slider & flags, Custom Touch Control Editor overlay, Ely.by skin/auth provider support, Modpack & Shader loader pipeline, and FPS Boost presets (Sodium/Lithium flags & config).\n")
+                append("- Include full Android Gradle project files and .github/workflows/build.yml for one-click APK compilation.")
             }
         }
     }
