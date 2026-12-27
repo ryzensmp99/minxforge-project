@@ -90,19 +90,25 @@ import com.minx.minxforgeproject.ui.theme.StudioThemeState
 import com.minx.minxforgeproject.ui.theme.UiTransitionSpeed
 import com.minx.minxforgeproject.viewmodel.StudioViewModel
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
+
+private fun contrastOn(color: Color): Color {
+    val luminance = (0.299f * color.red) + (0.587f * color.green) + (0.114f * color.blue)
+    return if (luminance > 0.58f) Color(0xFF050B14) else Color.White
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: StudioViewModel,
-    onReplayLogo: (() -> Unit)? = null
+    onGlowPreviewChange: ((Float) -> Unit)? = null,
+    onReplaySplash: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val palette = LocalLiquidPalette.current
     val uiState by viewModel.uiState.collectAsState()
     val settings = uiState.settings
+    val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
 
     LaunchedEffect(context) {
         StudioThemeState.ensureLoaded(context)
@@ -112,26 +118,34 @@ fun SettingsScreen(
     val animationSettings by remember { derivedStateOf { StudioThemeState.animationSettings } }
     val soundEnabled = StudioSoundEngine.soundEffectsEnabled
 
-    var geminiKeyDraft by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
-    var githubPatDraft by remember(settings.githubPat) { mutableStateOf(settings.githubPat) }
-    var githubUserDraft by remember(settings.githubUsername) { mutableStateOf(settings.githubUsername) }
     var showGeminiKey by remember { mutableStateOf(false) }
     var showGithubPat by remember { mutableStateOf(false) }
+    var isPinging by remember { mutableStateOf(false) }
+    var pingResultText by remember { mutableStateOf<String?>(null) }
+    var pingSuccess by remember { mutableStateOf<Boolean?>(null) }
 
-    var isTestingConnection by remember { mutableStateOf(false) }
-    var connectionOk by remember { mutableStateOf<Boolean?>(null) }
-    var connectionStatus by remember { mutableStateOf<String?>(null) }
-
-    // Smooth local slider state — NEVER writes SharedPreferences or global state in onValueChange
-    var sliderGlow by remember { mutableFloatStateOf(settings.glowIntensity.coerceIn(0.2f, 1.0f)) }
+    // Local state for zero-lag Glow Intensity slider dragging:
+    // DO NOT write to SharedPreferences or global theme state inside onValueChange.
+    var localGlow by remember { mutableFloatStateOf(settings.glowIntensity.coerceIn(0.2f, 1.0f)) }
     var isDraggingGlow by remember { mutableStateOf(false) }
+
     LaunchedEffect(settings.glowIntensity) {
         if (!isDraggingGlow) {
-            sliderGlow = settings.glowIntensity.coerceIn(0.2f, 1.0f)
+            localGlow = settings.glowIntensity.coerceIn(0.2f, 1.0f)
         }
     }
 
-    val scrollState = rememberScrollState()
+    val textFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = palette.accent,
+        unfocusedBorderColor = palette.textSecondary.copy(alpha = 0.28f),
+        focusedTextColor = palette.textPrimary,
+        unfocusedTextColor = palette.textPrimary,
+        focusedContainerColor = Color(0x52050A18),
+        unfocusedContainerColor = Color(0x3D050A18),
+        cursorColor = palette.accent,
+        focusedLabelColor = palette.accent,
+        unfocusedLabelColor = palette.textSecondary
+    )
 
     Column(
         modifier = Modifier
@@ -141,214 +155,214 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Studio Settings",
+                color = palette.textPrimary,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Models, credentials, glass themes, sound & performance",
+                color = palette.textSecondary,
+                fontSize = 12.sp
+            )
+        }
+
+        // 1. Theme Presets Card
+        SettingsGlassCard(
+            title = "Theme Presets",
+            subtitle = "Syncs backdrop, primary accent & liquid buttons together",
+            icon = Icons.Filled.Palette
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                StudioThemeCatalog.presets.chunked(2).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowPresets.forEach { preset ->
+                            ThemePresetTile(
+                                preset = preset,
+                                selected = settings.themePresetId.equals(preset.id, ignoreCase = true),
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    StudioSoundEngine.playClick(context)
+                                    viewModel.updateSettings(persist = true) { current ->
+                                        current.copy(
+                                            themePresetId = preset.id,
+                                            accentColorHex = preset.accentColor,
+                                            liquidButtonColorHex = preset.liquidButtonColor
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        if (rowPresets.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
                 Text(
-                    text = "Studio Settings",
-                    color = palette.textPrimary,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Theme presets, motion, glass SFX & Gemini keys",
+                    text = "Primary Accent Color",
                     color = palette.textSecondary,
-                    fontSize = 12.sp
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = palette.accent.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f))
-            ) {
-                Text(
-                    text = StudioThemeCatalog.findPreset(settings.themePresetId).name,
-                    color = palette.accent,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    fontWeight = FontWeight.SemiBold
                 )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StudioThemeCatalog.accentOptions.forEach { option ->
+                        ColorDotSwatch(
+                            color = Color(option.hex),
+                            selected = settings.accentColorHex == option.hex,
+                            onClick = {
+                                StudioSoundEngine.playClick(context)
+                                viewModel.updateSettings(persist = true) { it.copy(accentColorHex = option.hex) }
+                            }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = "Liquid Button Color",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StudioThemeCatalog.liquidButtonOptions.forEach { option ->
+                        ColorDotSwatch(
+                            color = Color(option.hex),
+                            selected = settings.liquidButtonColorHex == option.hex,
+                            onClick = {
+                                StudioSoundEngine.playClick(context)
+                                viewModel.updateSettings(persist = true) { it.copy(liquidButtonColorHex = option.hex) }
+                            }
+                        )
+                    }
+                }
             }
         }
 
-        // 1. Theme Presets & Color Sync
+        // 2. Glow Intensity, Motion & Glass Sound Card
         SettingsGlassCard(
-            title = "Theme Presets",
-            subtitle = "Syncs Primary Accent & Liquid Button colors together",
-            icon = Icons.Default.Palette
+            title = "Liquid Effects & Sound",
+            subtitle = "60 FPS GPU-layer glow, logo animation & synthesized audio",
+            icon = Icons.Filled.BlurOn
         ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                maxItemsInEachRow = 2
-            ) {
-                StudioThemeCatalog.presets.forEach { preset ->
-                    val isSelected = settings.themePresetId.equals(preset.id, ignoreCase = true)
-                    ThemePresetTile(
-                        preset = preset,
-                        selected = isSelected,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            StudioSoundEngine.playClick(context)
-                            // Immediately sync BOTH Primary Accent Color and Liquid Button Color to match preset
-                            viewModel.updateSettings(persist = true) { current ->
-                                current.copy(
-                                    themePresetId = preset.id,
-                                    accentColorHex = preset.accentColor,
-                                    liquidButtonColorHex = preset.liquidButtonColor
-                                )
-                            }
-                            viewModel.showBanner("Applied ${preset.name} theme")
-                        }
+            // Glow Intensity Slider with local state & horizontal padding to prevent thumb clipping
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Glow Intensity",
+                        color = palette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.accent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.40f))
+                    ) {
+                        Text(
+                            text = "${(localGlow * 100f).toInt()}%",
+                            color = palette.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
                 }
+
+                Slider(
+                    value = localGlow,
+                    onValueChange = { raw ->
+                        isDraggingGlow = true
+                        val clamped = raw.coerceIn(0.2f, 1.0f)
+                        localGlow = clamped
+                        // Only drive the GPU-layer alpha lambda preview (no SharedPreferences or global recomposition)
+                        onGlowPreviewChange?.invoke(clamped)
+                    },
+                    onValueChangeFinished = {
+                        isDraggingGlow = false
+                        val finalGlow = localGlow.coerceIn(0.2f, 1.0f)
+                        StudioThemeState.setGlowIntensity(context, finalGlow)
+                        viewModel.updateSettings(persist = true) { it.copy(glowIntensity = finalGlow) }
+                        onGlowPreviewChange?.invoke(finalGlow)
+                    },
+                    valueRange = 0.2f..1.0f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.accent,
+                        activeTrackColor = palette.accent,
+                        inactiveTrackColor = palette.textSecondary.copy(alpha = 0.22f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Text(
-                text = "Primary Accent Color",
-                color = palette.textSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StudioThemeCatalog.accentDotOptions.forEach { opt ->
-                    val selected = settings.accentColorHex == opt.hex
-                    ColorSwatchDot(
-                        color = Color(opt.hex),
-                        selected = selected,
-                        onClick = {
-                            StudioSoundEngine.playClick(context)
-                            viewModel.updateSettings(persist = true) { current ->
-                                current.copy(accentColorHex = opt.hex)
-                            }
-                        }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = "Liquid Button Color",
-                color = palette.textSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StudioThemeCatalog.buttonDotOptions.forEach { opt ->
-                    val selected = settings.liquidButtonColorHex == opt.hex
-                    ColorSwatchDot(
-                        color = Color(opt.hex),
-                        selected = selected,
-                        onClick = {
-                            StudioSoundEngine.playClick(context)
-                            viewModel.updateSettings(persist = true) { current ->
-                                current.copy(liquidButtonColorHex = opt.hex)
-                            }
-                        }
-                    )
-                }
-            }
-        }
-
-        // 2. Glow Intensity & Liquid Motion
-        SettingsGlassCard(
-            title = "Glow & Motion",
-            subtitle = "60 FPS GPU-accelerated visuals",
-            icon = Icons.Default.BlurOn
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Glow Intensity",
-                    color = palette.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "${(sliderGlow * 100f).roundToInt()}%",
-                    color = palette.accent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            // Extra horizontal padding prevents the slider thumb from clipping at 100% or 20%
-            Slider(
-                value = sliderGlow,
-                onValueChange = { raw ->
-                    isDraggingGlow = true
-                    sliderGlow = raw.coerceIn(0.2f, 1.0f)
-                },
-                onValueChangeFinished = {
-                    isDraggingGlow = false
-                    val finalValue = sliderGlow.coerceIn(0.2f, 1.0f)
-                    StudioThemeState.saveGlowIntensity(context, finalValue)
-                    viewModel.updateSettings(persist = true) { current ->
-                        current.copy(glowIntensity = finalValue)
-                    }
-                    StudioSoundEngine.playClick(context)
-                },
-                valueRange = 0.2f..1.0f,
-                colors = SliderDefaults.colors(
-                    thumbColor = palette.accent,
-                    activeTrackColor = palette.liquidButton,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.14f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp)
-            )
-
-            SettingsToggleRow(
+            // Animated Liquid Orbs Toggle
+            SettingsSwitchRow(
+                icon = Icons.Filled.Animation,
                 title = "Animated Liquid Orbs",
-                subtitle = "Smooth ambient background orbs",
+                subtitle = "Smooth drifting background gradients",
                 checked = animationSettings.animatedLiquidOrbs,
-                accentColor = palette.accent,
-                buttonColor = palette.liquidButton,
                 onCheckedChange = { enabled ->
-                    StudioThemeState.setAnimatedLiquidOrbs(context, enabled)
                     StudioSoundEngine.playToggle(context, enabled)
+                    StudioThemeState.setAnimatedLiquidOrbs(context, enabled)
                 }
             )
 
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Sound Effects Toggle
+            SettingsSwitchRow(
+                icon = if (soundEnabled) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+                title = "Sound Effects",
+                subtitle = "Glass tap SFX & startup harmonic chime",
+                checked = soundEnabled,
+                onCheckedChange = { enabled ->
+                    StudioSoundEngine.setSoundEnabled(context, enabled)
+                }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Logo Animation Style
             Text(
-                text = "Startup Logo Animation",
+                text = "Startup Logo Style",
                 color = palette.textSecondary,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
             )
+            Spacer(modifier = Modifier.height(6.dp))
             FlowRow(
-                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 LogoAnimationStyle.entries.forEach { style ->
                     val selected = animationSettings.logoAnimationStyle == style
-                    StudioOptionChip(
+                    SelectablePill(
                         label = style.label,
                         selected = selected,
-                        accentColor = palette.accent,
-                        buttonColor = palette.liquidButton,
+                        accent = palette.accent,
                         onClick = {
                             StudioSoundEngine.playClick(context)
                             StudioThemeState.setLogoAnimationStyle(context, style)
@@ -357,24 +371,37 @@ fun SettingsScreen(
                 }
             }
 
-            Text(
-                text = "UI Transition Speed",
-                color = palette.textSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // UI Transition Speed
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Speed,
+                    contentDescription = null,
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "UI Transition Speed",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
             FlowRow(
-                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 UiTransitionSpeed.entries.forEach { speed ->
                     val selected = animationSettings.uiTransitionSpeed == speed
-                    StudioOptionChip(
+                    SelectablePill(
                         label = speed.label,
                         selected = selected,
-                        accentColor = palette.accent,
-                        buttonColor = palette.liquidButton,
+                        accent = palette.accent,
                         onClick = {
                             StudioSoundEngine.playClick(context)
                             StudioThemeState.setUiTransitionSpeed(context, speed)
@@ -383,18 +410,18 @@ fun SettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            SyncedLiquidButton(
+            // Replay Logo button synced with active preset Liquid Button Color & Accent
+            LiquidSettingsButton(
                 label = "Replay Logo",
-                icon = Icons.Default.Replay,
-                accentColor = palette.accent,
+                icon = Icons.Filled.Replay,
                 buttonColor = palette.liquidButton,
-                modifier = Modifier.fillMaxWidth(),
+                accentColor = palette.accent,
                 onClick = {
                     StudioSoundEngine.playClick(context)
-                    if (onReplayLogo != null) {
-                        onReplayLogo()
+                    if (onReplaySplash != null) {
+                        onReplaySplash()
                     } else {
                         StudioThemeState.requestSplashReplay()
                     }
@@ -402,67 +429,132 @@ fun SettingsScreen(
             )
         }
 
-        // 3. Glass Sound Effects
+        // 3. Gemini Model & Smart Fallback Card
         SettingsGlassCard(
-            title = "Sound Effects",
-            subtitle = "Synthesized glass chime & tap SFX",
-            icon = if (soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff
+            title = "Gemini 4 Engine & Fallback",
+            subtitle = "Automatic failover order across priority tiers",
+            icon = Icons.Filled.AutoAwesome
         ) {
-            SettingsToggleRow(
-                title = "Sound Effects",
-                subtitle = "Startup glass chime & button tap feedback",
-                checked = soundEnabled,
-                accentColor = palette.accent,
-                buttonColor = palette.liquidButton,
+            SettingsSwitchRow(
+                icon = Icons.Filled.AutoAwesome,
+                title = "Smart Fallback Chain",
+                subtitle = "Auto-retry next model on rate limits or timeouts",
+                checked = settings.smartFallbackEnabled,
                 onCheckedChange = { enabled ->
-                    StudioSoundEngine.setSoundEnabled(context, enabled)
-                    if (!enabled) {
-                        // Silently disabled
-                    }
+                    StudioSoundEngine.playToggle(context, enabled)
+                    viewModel.updateSettings(persist = true) { it.copy(smartFallbackEnabled = enabled) }
                 }
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SecondaryGlassButton(
-                    label = "Test Chime",
-                    icon = Icons.Default.AutoAwesome,
-                    accentColor = palette.accent,
-                    modifier = Modifier.weight(1f),
-                    onClick = { StudioSoundEngine.playStartupChime(context) }
-                )
-                SecondaryGlassButton(
-                    label = "Test Glass Tap",
-                    icon = Icons.Default.Animation,
-                    accentColor = palette.accent,
-                    modifier = Modifier.weight(1f),
-                    onClick = { StudioSoundEngine.playClick(context) }
-                )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "Default Model (Priority Order)",
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GeminiModelCatalog.priorityList.forEach { spec ->
+                    val selected = settings.defaultModelId == spec.id
+                    val borderColor by animateColorAsState(
+                        targetValue = if (selected) palette.accent else palette.textSecondary.copy(alpha = 0.16f),
+                        animationSpec = tween(220),
+                        label = "model_border_${spec.id}"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) palette.accent.copy(alpha = 0.13f) else Color(0x36050A18))
+                            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                            .clickable {
+                                StudioSoundEngine.playClick(context)
+                                viewModel.updateSettings(persist = true) { it.copy(defaultModelId = spec.id) }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) palette.accent else palette.textSecondary.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "#${spec.priority}",
+                                color = if (selected) contrastOn(palette.accent) else palette.textSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = spec.displayName,
+                                    color = palette.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = spec.tag,
+                                    color = palette.accent,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = spec.description,
+                                color = palette.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = "Selected",
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // 4. Gemini API & Fallback Chain
+        // 4. API Keys & GitHub Credentials Card
         SettingsGlassCard(
-            title = "Gemini 4 Engine & Fallback",
-            subtitle = "Encrypted local key storage",
-            icon = Icons.Default.Key
+            title = "API Keys & GitHub Sync",
+            subtitle = "Encrypted locally using Android Keystore",
+            icon = Icons.Filled.Key
         ) {
             OutlinedTextField(
-                value = geminiKeyDraft,
-                onValueChange = { geminiKeyDraft = it },
+                value = settings.geminiApiKey,
+                onValueChange = { key ->
+                    viewModel.updateSettings(persist = false) { it.copy(geminiApiKey = key) }
+                },
                 label = { Text("Gemini API Key") },
                 singleLine = true,
-                visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null, tint = palette.accent) },
                 trailingIcon = {
                     Row {
-                        if (geminiKeyDraft.isNotEmpty()) {
+                        if (settings.geminiApiKey.isNotEmpty()) {
                             IconButton(onClick = {
                                 StudioSoundEngine.playClick(context)
-                                geminiKeyDraft = ""
+                                viewModel.updateSettings(persist = true) { it.copy(geminiApiKey = "") }
                             }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear", tint = palette.textSecondary)
+                                Icon(Icons.Filled.Clear, contentDescription = "Clear", tint = palette.textSecondary)
                             }
                         }
                         IconButton(onClick = {
@@ -470,217 +562,182 @@ fun SettingsScreen(
                             showGeminiKey = !showGeminiKey
                         }) {
                             Icon(
-                                imageVector = if (showGeminiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                imageVector = if (showGeminiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                                 contentDescription = "Toggle visibility",
                                 tint = palette.textSecondary
                             )
                         }
                     }
                 },
-                colors = settingsTextFieldColors(palette.accent, palette.textPrimary, palette.textSecondary),
+                visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                colors = textFieldColors,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            SettingsToggleRow(
-                title = "Smart Auto-Fallback",
-                subtitle = "Automatically hops down Gemini priority chain",
-                checked = settings.smartFallbackEnabled,
-                accentColor = palette.accent,
-                buttonColor = palette.liquidButton,
-                onCheckedChange = { enabled ->
-                    StudioSoundEngine.playToggle(context, enabled)
-                    viewModel.updateSettings(persist = true) { current ->
-                        current.copy(smartFallbackEnabled = enabled)
-                    }
-                }
-            )
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Text(
-                text = "Default Model & Fallback Order",
-                color = palette.textSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GeminiModelCatalog.priorityList.forEach { spec ->
-                    val selected = settings.defaultModelId == spec.id
-                    StudioOptionChip(
-                        label = "#${spec.priority} ${spec.displayName}",
-                        selected = selected,
-                        accentColor = palette.accent,
-                        buttonColor = palette.liquidButton,
-                        onClick = {
-                            StudioSoundEngine.playClick(context)
-                            viewModel.updateSettings(persist = true) { current ->
-                                current.copy(defaultModelId = spec.id)
+            OutlinedTextField(
+                value = settings.githubPat,
+                onValueChange = { pat ->
+                    viewModel.updateSettings(persist = false) { it.copy(githubPat = pat) }
+                },
+                label = { Text("GitHub Personal Access Token") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null, tint = palette.accent) },
+                trailingIcon = {
+                    Row {
+                        if (settings.githubPat.isNotEmpty()) {
+                            IconButton(onClick = {
+                                StudioSoundEngine.playClick(context)
+                                viewModel.updateSettings(persist = true) { it.copy(githubPat = "") }
+                            }) {
+                                Icon(Icons.Filled.Clear, contentDescription = "Clear", tint = palette.textSecondary)
                             }
                         }
-                    )
-                }
+                        IconButton(onClick = {
+                            StudioSoundEngine.playClick(context)
+                            showGithubPat = !showGithubPat
+                        }) {
+                            Icon(
+                                imageVector = if (showGithubPat) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = "Toggle visibility",
+                                tint = palette.textSecondary
+                            )
+                        }
+                    }
+                },
+                visualTransformation = if (showGithubPat) VisualTransformation.None else PasswordVisualTransformation(),
+                colors = textFieldColors,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = settings.githubUsername,
+                onValueChange = { user ->
+                    viewModel.updateSettings(persist = false) { it.copy(githubUsername = user) }
+                },
+                label = { Text("GitHub Username (optional)") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null, tint = palette.accent) },
+                colors = textFieldColors,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Test Connection Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LiquidSettingsButton(
+                    label = if (isPinging) "Testing\u2026" else "Test Gemini",
+                    icon = Icons.Filled.WifiTethering,
+                    buttonColor = palette.liquidButton,
+                    accentColor = palette.accent,
+                    enabled = !isPinging,
+                    isLoading = isPinging,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        StudioSoundEngine.playClick(context)
+                        if (settings.geminiApiKey.isBlank()) {
+                            pingSuccess = false
+                            pingResultText = "Enter a Gemini API key first."
+                            return@LiquidSettingsButton
+                        }
+                        isPinging = true
+                        pingResultText = null
+                        pingSuccess = null
+                        scope.launch {
+                            val result = GeminiClient.testConnection(
+                                apiKey = settings.geminiApiKey,
+                                preferredModelId = settings.defaultModelId,
+                                smartFallback = settings.smartFallbackEnabled,
+                                onLog = { _, _ -> }
+                            )
+                            isPinging = false
+                            pingSuccess = result.success
+                            pingResultText = result.message
+                        }
+                    }
+                )
+
+                LiquidSettingsButton(
+                    label = "Save Keys",
+                    icon = Icons.Filled.Save,
+                    buttonColor = palette.accent.copy(alpha = 0.22f),
+                    accentColor = palette.accent,
+                    outlinedStyle = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        StudioSoundEngine.playClick(context)
+                        viewModel.updateSettings(persist = true) { it }
+                        viewModel.showBanner("Settings saved securely.")
+                    }
+                )
             }
 
-            if (connectionStatus != null) {
-                val ok = connectionOk == true
+            if (pingResultText != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                val ok = pingSuccess == true
                 val statusColor = if (ok) palette.success else palette.error
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(statusColor.copy(alpha = 0.12f))
-                        .border(1.dp, statusColor.copy(alpha = 0.38f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(statusColor.copy(alpha = 0.14f))
+                        .border(1.dp, statusColor.copy(alpha = 0.40f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = if (ok) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+                        imageVector = if (ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
                         contentDescription = null,
                         tint = statusColor,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = connectionStatus.orEmpty(),
+                        text = pingResultText.orEmpty(),
                         color = statusColor,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
             }
-
-            SecondaryGlassButton(
-                label = if (isTestingConnection) "Testing Connection..." else "Test Gemini Connection",
-                icon = Icons.Default.WifiTethering,
-                accentColor = palette.accent,
-                isLoading = isTestingConnection,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    if (isTestingConnection) return@SecondaryGlassButton
-                    StudioSoundEngine.playClick(context)
-                    isTestingConnection = true
-                    connectionStatus = null
-                    connectionOk = null
-                    scope.launch {
-                        val result = GeminiClient.testConnection(
-                            apiKey = geminiKeyDraft.trim(),
-                            preferredModelId = settings.defaultModelId,
-                            smartFallback = settings.smartFallbackEnabled,
-                            onLog = { _, _ -> }
-                        )
-                        isTestingConnection = false
-                        connectionOk = result.success
-                        connectionStatus = result.message
-                        viewModel.showBanner(result.message)
-                    }
-                }
-            )
         }
 
-        // 5. GitHub Integration
-        SettingsGlassCard(
-            title = "GitHub Integration",
-            subtitle = "Push generated projects directly to repositories",
-            icon = Icons.Default.Lock
-        ) {
-            OutlinedTextField(
-                value = githubPatDraft,
-                onValueChange = { githubPatDraft = it },
-                label = { Text("GitHub Personal Access Token") },
-                singleLine = true,
-                visualTransformation = if (showGithubPat) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(onClick = {
-                        StudioSoundEngine.playClick(context)
-                        showGithubPat = !showGithubPat
-                    }) {
-                        Icon(
-                            imageVector = if (showGithubPat) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = "Toggle visibility",
-                            tint = palette.textSecondary
-                        )
-                    }
-                },
-                colors = settingsTextFieldColors(palette.accent, palette.textPrimary, palette.textSecondary),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = githubUserDraft,
-                onValueChange = { githubUserDraft = it },
-                label = { Text("GitHub Username (Optional)") },
-                singleLine = true,
-                leadingIcon = {
-                    Icon(Icons.Default.Person, contentDescription = null, tint = palette.textSecondary)
-                },
-                colors = settingsTextFieldColors(palette.accent, palette.textPrimary, palette.textSecondary),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        // 6. Save & Reset Actions
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SyncedLiquidButton(
-                label = "Save Settings",
-                icon = Icons.Default.Save,
-                accentColor = palette.accent,
-                buttonColor = palette.liquidButton,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    StudioSoundEngine.playClick(context)
-                    val glowClamped = sliderGlow.coerceIn(0.2f, 1.0f)
-                    StudioThemeState.saveGlowIntensity(context, glowClamped)
-                    viewModel.updateSettings(persist = true) { current ->
-                        current.copy(
-                            geminiApiKey = geminiKeyDraft.trim(),
-                            githubPat = githubPatDraft.trim(),
-                            githubUsername = githubUserDraft.trim(),
-                            glowIntensity = glowClamped
-                        )
-                    }
-                    viewModel.showBanner("Settings saved securely")
+        // 5. Reset Theme Defaults Button
+        LiquidSettingsButton(
+            label = "Reset Theme & Effect Defaults",
+            icon = Icons.Filled.Restore,
+            buttonColor = palette.textSecondary.copy(alpha = 0.14f),
+            accentColor = palette.accent,
+            outlinedStyle = true,
+            onClick = {
+                StudioSoundEngine.playClick(context)
+                val def = StudioThemeCatalog.defaultPreset()
+                StudioThemeState.resetToDefaults(context)
+                localGlow = StudioThemeCatalog.DEFAULT_GLOW_INTENSITY
+                onGlowPreviewChange?.invoke(StudioThemeCatalog.DEFAULT_GLOW_INTENSITY)
+                viewModel.updateSettings(persist = true) { current ->
+                    current.copy(
+                        themePresetId = def.id,
+                        accentColorHex = def.accentColor,
+                        liquidButtonColorHex = def.liquidButtonColor,
+                        glowIntensity = StudioThemeCatalog.DEFAULT_GLOW_INTENSITY
+                    )
                 }
-            )
-            SecondaryGlassButton(
-                label = "Reset",
-                icon = Icons.Default.Restore,
-                accentColor = palette.error,
-                modifier = Modifier.weight(0.58f),
-                onClick = {
-                    StudioSoundEngine.playClick(context)
-                    val defPreset = StudioThemeCatalog.defaultPreset()
-                    StudioThemeState.resetDefaults(context)
-                    StudioSoundEngine.setSoundEnabled(context, true)
-                    sliderGlow = StudioThemeCatalog.DEFAULT_GLOW_INTENSITY
-                    geminiKeyDraft = ""
-                    githubPatDraft = ""
-                    githubUserDraft = ""
-                    connectionOk = null
-                    connectionStatus = null
-                    viewModel.updateSettings(persist = true) {
-                        it.copy(
-                            geminiApiKey = "",
-                            githubPat = "",
-                            githubUsername = "",
-                            smartFallbackEnabled = true,
-                            defaultModelId = GeminiModelCatalog.DEFAULT_MODEL_ID,
-                            themePresetId = defPreset.id,
-                            accentColorHex = defPreset.accentColor,
-                            liquidButtonColorHex = defPreset.liquidButtonColor,
-                            glowIntensity = StudioThemeCatalog.DEFAULT_GLOW_INTENSITY
-                        )
-                    }
-                    viewModel.showBanner("Reset to Obsidian Cyan defaults")
-                }
-            )
-        }
+                viewModel.showBanner("Theme reset to Obsidian Cyan defaults.")
+            }
+        )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
@@ -699,11 +756,17 @@ private fun SettingsGlassCard(
             .background(palette.glassSurface)
             .border(
                 width = 1.dp,
-                color = Color.White.copy(alpha = 0.11f),
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        palette.accent.copy(alpha = 0.28f),
+                        Color.White.copy(alpha = 0.08f),
+                        palette.liquidButton.copy(alpha = 0.20f)
+                    )
+                ),
                 shape = RoundedCornerShape(20.dp)
             )
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -713,8 +776,8 @@ private fun SettingsGlassCard(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(palette.accent.copy(alpha = 0.15f))
-                    .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                    .background(palette.accent.copy(alpha = 0.14f))
+                    .border(1.dp, palette.accent.copy(alpha = 0.30f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -724,7 +787,7 @@ private fun SettingsGlassCard(
                     modifier = Modifier.size(18.dp)
                 )
             }
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     color = palette.textPrimary,
@@ -734,10 +797,13 @@ private fun SettingsGlassCard(
                 Text(
                     text = subtitle,
                     color = palette.textSecondary,
-                    fontSize = 11.5.sp
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
+        Spacer(modifier = Modifier.height(2.dp))
         content()
     }
 }
@@ -749,69 +815,81 @@ private fun ThemePresetTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val palette = LocalLiquidPalette.current
-    val accent = Color(preset.accentColor)
-    val button = Color(preset.liquidButtonColor)
+    val accentColor = Color(preset.accentColor)
+    val buttonColor = Color(preset.liquidButtonColor)
+    val bgTop = Color(preset.bgTop)
+    val bgMid = Color(preset.bgMid)
     val borderColor by animateColorAsState(
-        targetValue = if (selected) accent else Color.White.copy(alpha = 0.10f),
+        targetValue = if (selected) accentColor else Color.White.copy(alpha = 0.12f),
         animationSpec = tween(220),
-        label = "preset_border"
-    )
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f),
-        animationSpec = tween(220),
-        label = "preset_bg"
+        label = "preset_border_${preset.id}"
     )
 
-    Row(
+    Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(bgColor)
+            .background(Brush.linearGradient(listOf(bgTop, bgMid)))
             .border(if (selected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(accent, button)))
-                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(13.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(13.dp)
+                        .clip(CircleShape)
+                        .background(buttonColor)
                 )
             }
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(accentColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = "Active",
+                        tint = contrastOn(accentColor),
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = preset.name,
-                color = palette.textPrimary,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = preset.subtitle,
-                color = palette.textSecondary,
-                fontSize = 9.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = preset.name,
+            color = Color(0xFFF2F6FF),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = preset.subtitle,
+            color = Color(0xFF9FB0CE),
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 @Composable
-private fun ColorSwatchDot(
+private fun ColorDotSwatch(
     color: Color,
     selected: Boolean,
     onClick: () -> Unit
@@ -831,13 +909,9 @@ private fun ColorSwatchDot(
     ) {
         if (selected) {
             Icon(
-                imageVector = Icons.Default.Check,
-                contentDescription = null,
-                tint = if ((0.299f * color.red + 0.587f * color.green + 0.114f * color.blue) > 0.6f) {
-                    Color(0xFF050B14)
-                } else {
-                    Color.White
-                },
+                imageVector = Icons.Filled.Check,
+                contentDescription = "Selected",
+                tint = contrastOn(color),
                 modifier = Modifier.size(15.dp)
             )
         }
@@ -845,21 +919,32 @@ private fun ColorSwatchDot(
 }
 
 @Composable
-private fun SettingsToggleRow(
+private fun SettingsSwitchRow(
+    icon: ImageVector,
     title: String,
     subtitle: String,
     checked: Boolean,
-    accentColor: Color,
-    buttonColor: Color,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val palette = LocalLiquidPalette.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x36050A18))
+            .border(1.dp, palette.textSecondary.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (checked) palette.accent else palette.textSecondary,
+            modifier = Modifier.size(19.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 color = palette.textPrimary,
@@ -869,172 +954,116 @@ private fun SettingsToggleRow(
             Text(
                 text = subtitle,
                 color = palette.textSecondary,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = buttonColor,
-                checkedBorderColor = accentColor.copy(alpha = 0.55f),
-                uncheckedThumbColor = Color.White.copy(alpha = 0.72f),
-                uncheckedTrackColor = Color.White.copy(alpha = 0.12f),
-                uncheckedBorderColor = Color.White.copy(alpha = 0.20f)
+                checkedThumbColor = contrastOn(palette.accent),
+                checkedTrackColor = palette.accent,
+                uncheckedThumbColor = palette.textSecondary,
+                uncheckedTrackColor = Color(0x550B142A),
+                uncheckedBorderColor = palette.textSecondary.copy(alpha = 0.35f)
             )
         )
     }
 }
 
 @Composable
-private fun StudioOptionChip(
+private fun SelectablePill(
     label: String,
     selected: Boolean,
-    accentColor: Color,
-    buttonColor: Color,
+    accent: Color,
     onClick: () -> Unit
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) buttonColor.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.05f),
-        animationSpec = tween(200),
-        label = "chip_bg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) accentColor else Color.White.copy(alpha = 0.14f),
-        animationSpec = tween(200),
-        label = "chip_border"
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.75f),
-        animationSpec = tween(200),
-        label = "chip_text"
-    )
-
-    Box(
+    val palette = LocalLiquidPalette.current
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) accent.copy(alpha = 0.22f) else Color(0x36050A18),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) accent else palette.textSecondary.copy(alpha = 0.22f)
+        ),
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
     ) {
         Text(
             text = label,
-            color = textColor,
-            fontSize = 11.5.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            color = if (selected) accent else palette.textSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
         )
     }
 }
 
 @Composable
-private fun SyncedLiquidButton(
+private fun LiquidSettingsButton(
     label: String,
     icon: ImageVector,
-    accentColor: Color,
     buttonColor: Color,
+    accentColor: Color,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    outlinedStyle: Boolean = false
 ) {
-    val contentColor = if ((0.299f * accentColor.red + 0.587f * accentColor.green + 0.114f * accentColor.blue) > 0.78f &&
-        (0.299f * buttonColor.red + 0.587f * buttonColor.green + 0.114f * buttonColor.blue) > 0.78f
-    ) {
-        Color(0xFF050B14)
+    val palette = LocalLiquidPalette.current
+    val contentColor = if (outlinedStyle) {
+        palette.textPrimary
     } else {
-        Color.White
+        contrastOn(buttonColor)
+    }
+    val bgBrush = if (outlinedStyle) {
+        Brush.horizontalGradient(listOf(buttonColor, buttonColor))
+    } else {
+        Brush.horizontalGradient(listOf(buttonColor, accentColor.copy(alpha = 0.92f)))
     }
 
     Row(
         modifier = modifier
-            .height(46.dp)
+            .fillMaxWidth()
+            .height(44.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(
-                Brush.horizontalGradient(listOf(buttonColor, accentColor.copy(alpha = 0.90f)))
+            .background(if (enabled) bgBrush else Brush.horizontalGradient(listOf(Color.Gray.copy(alpha = 0.3f), Color.Gray.copy(alpha = 0.3f))))
+            .border(
+                width = 1.dp,
+                color = if (outlinedStyle) accentColor.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(14.dp)
             )
-            .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(18.dp)
-        )
+        if (isLoading) {
+            CircularProgressIndicator(
+                color = contentColor,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp)
+            )
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(17.dp)
+            )
+        }
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = label,
             color = contentColor,
-            fontSize = 13.5.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
-
-@Composable
-private fun SecondaryGlassButton(
-    label: String,
-    icon: ImageVector,
-    accentColor: Color,
-    modifier: Modifier = Modifier,
-    isLoading: Boolean = false,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(accentColor.copy(alpha = 0.12f))
-            .border(1.dp, accentColor.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
-            .clickable(enabled = !isLoading, onClick = onClick)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                color = accentColor,
-                strokeWidth = 2.dp
-            )
-        } else {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(7.dp))
-        Text(
-            text = label,
-            color = accentColor,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun settingsTextFieldColors(
-    accent: Color,
-    textPrimary: Color,
-    textSecondary: Color
-) = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = accent,
-    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-    focusedTextColor = textPrimary,
-    unfocusedTextColor = textPrimary,
-    focusedLabelColor = accent,
-    unfocusedLabelColor = textSecondary,
-    cursorColor = accent,
-    focusedContainerColor = Color.White.copy(alpha = 0.05f),
-    unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
-)
