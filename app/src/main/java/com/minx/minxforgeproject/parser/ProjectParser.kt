@@ -107,100 +107,119 @@ object ProjectParser {
 
     private fun parseViaMarkdownHeaders(raw: String): List<GeneratedFile> {
         val files = mutableListOf<GeneratedFile>()
-        // Regex pattern matches:
+        // Matches:
         // ### FILE: path/to/file.ext
-        // or File: path/to/file.ext
-        // followed by optional markdown code fence ```lang ... ```
+        // --- FILE: path/to/file.ext ---
+        // **File:** `path/to/file.ext`
+        // File: path/to/file.ext
         val headerPattern = Pattern.compile(
-            "(?:###?\s*(?:FILE|File):?\s*|File:\s*)([a-zA-Z0-9_./\\-]+)[^\n]*\n(?:```[a-zA-Z0-9_-]*\n)?([\\s\\S]*?)(?:```|(?=###?\s*(?:FILE|File):?)|$)",
-            Pattern.CASE_INSENSITIVE
+            """(?im)^(?:(?:#{1,6}|-{2,}|\*{1,2})\s*)?(?:FILE|PATH)\s*[:=]\s*\*{0,2}[`"']?\s*([^\r\n`"'*]+?)\s*[`"']?\*{0,2}(?:\s*-{2,})?\s*$"""
         )
 
         val matcher = headerPattern.matcher(raw)
+        val headers = mutableListOf<Triple<String, Int, Int>>()
         while (matcher.find()) {
-            val path = matcher.group(1)?.trim() ?: continue
-            val content = matcher.group(2)?.trim() ?: continue
-            if (path.isNotBlank() && content.isNotBlank()) {
-                files.add(GeneratedFile(path, content))
+            val candidatePath = matcher.group(1)?.trim().orEmpty()
+            if (looksLikeFilePath(candidatePath)) {
+                headers.add(Triple(candidatePath, matcher.start(), matcher.end()))
             }
         }
+
+        if (headers.isEmpty()) return files
+
+        for (i in headers.indices) {
+            val (path, _, contentStartIdx) = headers[i]
+            val sectionEnd = if (i + 1 < headers.size) headers[i + 1].second else raw.length
+            if (contentStartIdx >= sectionEnd) continue
+
+            val body = raw.substring(contentStartIdx, sectionEnd).trim()
+            if (body.isBlank()) continue
+
+            val extractedContent = extractFencedOrRawBody(body)
+            if (extractedContent.isNotBlank()) {
+                files.add(GeneratedFile(path, extractedContent))
+            }
+        }
+
         return files
+    }
+
+    private fun extractFencedOrRawBody(body: String): String {
+        val openFenceIdx = body.indexOf("```")
+        if (openFenceIdx != -1) {
+            val newlineAfterFence = body.indexOf('\n', openFenceIdx + 3)
+            if (newlineAfterFence != -1) {
+                val trimmedEnd = body.trimEnd()
+                val closeFenceIdx = if (trimmedEnd.endsWith("```")) {
+                    val lastFence = trimmedEnd.lastIndexOf("```")
+                    if (lastFence > newlineAfterFence) lastFence else -1
+                } else {
+                    body.indexOf("```", newlineAfterFence + 1)
+                }
+                val rawBlock = if (closeFenceIdx != -1) {
+                    body.substring(newlineAfterFence + 1, closeFenceIdx)
+                } else {
+                    body.substring(newlineAfterFence + 1)
+                }
+                return rawBlock.trimEnd()
+            }
+        }
+        return body.trim()
     }
 
     private fun parsePartialJsonBlocks(raw: String): List<GeneratedFile> {
         val files = mutableListOf<GeneratedFile>()
-        // Extracts individual {"path": "...", "content": "..."} pairs even from half-broken JSON arrays
-        val objectPattern = Pattern.compile(
-            "\"path\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"content\"\\s*:\\s*\"((?:[^\\\"\\]|\\\\.)*)\"",
-            Pattern.DOTALL
-        )
-        val matcher = objectPattern.matcher(raw)
-        while (matcher.find()) {
-            val path = matcher.group(1)?.trim() ?: continue
-            val rawContent = matcher.group(2) ?: ""
-            val unescapedContent = unescapeJsonString(rawContent)
-            if (path.isNotBlank() && unescapedContent.isNotBlank()) {
-                files.add(GeneratedFile(path, unescapedContent))
+        try {
+            val pattern = Pattern.compile(
+                "\"path\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"\\s*,\\s*\"content\"\\s*:\\s*\""
+            )
+            val matcher = pattern.matcher(raw)
+            while (matcher.find()) {
+                val rawPath = matcher.group(1).orEmpty()
+                val path = readJsonString(rawPath, 0)
+                val contentStart = matcher.end()
+                val content = readJsonString(raw, contentStart)
+                if (path.isNotBlank() && content.isNotBlank()) {
+                    files.add(GeneratedFile(path, content))
+                }
             }
+        } catch (_: Throwable) {
         }
         return files
     }
 
-    fun sanitizeAndDeduplicate(files: List<GeneratedFile>): List<GeneratedFile> {
-        val map = linkedMapOf<String, GeneratedFile>()
-        for (f in files) {
-            var cleanPath = f.path.trim().replace("\\", "/")
-            while (cleanPath.startsWith("/") || cleanPath.startsWith("./")) {
-                cleanPath = cleanPath.removePrefix("/").removePrefix("./")
-            }
-            // NEVER allow GENERATED_BLUEPRINT.md
-            if (cleanPath.isBlank() || cleanPath.contains("GENERATED_BLUEPRINT", ignoreCase = true)) {
-                continue
-            }
-
-            var cleanContent = f.content.trim()
-            if (cleanContent.startsWith("```")) {
-                cleanContent = cleanContent.substringAfter("\n")
-            }
-            if (cleanContent.endsWith("```")) {
-                cleanContent = cleanContent.substringBeforeLast("```")
-            }
-            cleanContent = cleanContent.trim()
-
-            if (cleanContent.isNotBlank()) {
-                map[cleanPath] = GeneratedFile(cleanPath, cleanContent)
-            }
-        }
-        return map.values.toList()
-    }
-
-    private fun unescapeJsonString(input: String): String {
-        val sb = StringBuilder(input.length)
-        var i = 0
-        val len = input.length
-        while (i < len) {
+    private fun readJsonString(input: String, startIndex: Int): String {
+        val sb = StringBuilder()
+        var i = startIndex
+        while (i < input.length) {
             val c = input[i]
-            if (c == '\\' && i + 1 < len) {
+            if (c == '"') {
+                break
+            }
+            if (c == '\\') {
+                if (i + 1 >= input.length) break
                 val next = input[i + 1]
                 when (next) {
                     'n' -> sb.append('\n')
                     'r' -> sb.append('\r')
                     't' -> sb.append('\t')
+                    'b' -> sb.append('\b')
+                    'f' -> sb.append('\u000C')
                     '"' -> sb.append('"')
                     '\\' -> sb.append('\\')
                     '/' -> sb.append('/')
-                    'b' -> sb.append('\b')
                     'u' -> {
-                        if (i + 5 < len) {
+                        if (i + 5 < input.length) {
                             val hex = input.substring(i + 2, i + 6)
-                            try {
-                                sb.append(hex.toInt(16).toChar())
-                                i += 5
-                            } catch (_: Throwable) {
-                                sb.append(c)
+                            val code = hex.toIntOrNull(16)
+                            if (code != null) {
+                                sb.append(code.toChar())
+                                i += 4
+                            } else {
+                                sb.append(next)
                             }
                         } else {
-                            sb.append(c)
+                            break
                         }
                     }
                     else -> sb.append(next)
@@ -213,4 +232,69 @@ object ProjectParser {
         }
         return sb.toString()
     }
+
+    private fun sanitizeAndDeduplicate(files: List<GeneratedFile>): List<GeneratedFile> {
+        val deduped = LinkedHashMap<String, GeneratedFile>()
+        for (file in files) {
+            var path = file.path
+                .trim()
+                .trim('`', '"', '\'')
+                .replace('\\', '/')
+            while (path.startsWith("./")) {
+                path = path.removePrefix("./")
+            }
+            path = path.trimStart('/')
+
+            if (path.isBlank() || path.contains("..") || path.contains('\n') || path.contains('\r')) {
+                continue
+            }
+            if (path.contains("GENERATED_BLUEPRINT", ignoreCase = true)) {
+                continue
+            }
+
+            val cleanedContent = stripOuterCodeFence(file.content)
+            if (cleanedContent.isBlank()) continue
+
+            val existing = deduped[path]
+            if (existing == null || cleanedContent.length >= existing.content.length) {
+                deduped[path] = GeneratedFile(path = path, content = cleanedContent)
+            }
+        }
+        return deduped.values.toList()
+    }
+
+    private fun stripOuterCodeFence(content: String): String {
+        val trimmed = content.trim()
+        if (!trimmed.startsWith("```")) return content
+        val firstNewline = trimmed.indexOf('\n')
+        if (firstNewline == -1) return content
+        val lastFence = trimmed.lastIndexOf("```")
+        if (lastFence <= firstNewline) return content
+        val afterLastFence = trimmed.substring(lastFence + 3).trim()
+        if (afterLastFence.isNotEmpty()) return content
+        return trimmed.substring(firstNewline + 1, lastFence).trimEnd()
+    }
+
+    private fun looksLikeFilePath(candidate: String): Boolean {
+        val trimmed = candidate.trim().trim('`', '"', '\'')
+        if (trimmed.isBlank() || trimmed.length > 260) return false
+        if (trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('.')) {
+            return true
+        }
+        val lower = trimmed.lowercase()
+        return lower in KNOWN_EXTENSIONLESS_FILES
+    }
+
+    private val KNOWN_EXTENSIONLESS_FILES = setOf(
+        "dockerfile",
+        "makefile",
+        "gradlew",
+        "license",
+        "procfile",
+        "gemfile",
+        "rakefile",
+        "jenkinsfile",
+        "notice",
+        "readme"
+    )
 }
