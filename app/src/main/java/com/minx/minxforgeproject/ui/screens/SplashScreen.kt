@@ -38,7 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -80,7 +82,11 @@ fun SplashScreen(
     val animationSettings by remember { derivedStateOf { StudioThemeState.animationSettings } }
     val logoStyle = animationSettings.logoAnimationStyle
 
-    var entered by remember(replayKey) { mutableStateOf(false) }
+    // Two-stage startup state:
+    // Stage 1: Logo & glowing radial halo materialize with chime
+    // Stage 2: Title, subtitle, animated gradient progress bar, and tap-to-skip fade in
+    var stageOneVisible by remember(replayKey) { mutableStateOf(false) }
+    var stageTwoVisible by remember(replayKey) { mutableStateOf(false) }
     var exiting by remember(replayKey) { mutableStateOf(false) }
     var didFinish by remember(replayKey) { mutableStateOf(false) }
     val progress = remember(replayKey) { Animatable(0f) }
@@ -96,138 +102,120 @@ fun SplashScreen(
         StudioSoundEngine.playClick(context)
         exiting = true
         scope.launch {
-            delay(160L)
+            delay(170L)
             finishNow()
         }
     }
 
     val rootAlpha by animateFloatAsState(
         targetValue = if (exiting) 0f else 1f,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
         label = "splash_root_alpha"
     )
 
     val logoScale by animateFloatAsState(
         targetValue = when {
             exiting -> if (logoStyle == LogoAnimationStyle.NONE) 1f else 1.07f
-            entered -> 1f
+            stageOneVisible -> 1f
             logoStyle == LogoAnimationStyle.NONE -> 1f
-            else -> 0.72f
+            else -> 0.74f
         },
-        animationSpec = tween(
-            durationMillis = if (logoStyle == LogoAnimationStyle.NONE) 100 else 500,
-            easing = FastOutSlowInEasing
-        ),
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "splash_logo_scale"
     )
 
-    val textAlpha by animateFloatAsState(
-        targetValue = if (entered && !exiting) 1f else 0f,
-        animationSpec = tween(durationMillis = if (exiting) 180 else 420, easing = FastOutSlowInEasing),
-        label = "splash_text_alpha"
+    val stageOneAlpha by animateFloatAsState(
+        targetValue = if (stageOneVisible || logoStyle == LogoAnimationStyle.NONE) 1f else 0f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "splash_stage_one_alpha"
     )
 
-    val infinite = rememberInfiniteTransition(label = "splash_fx")
-    val pulseState = infinite.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 1.14f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 920, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "splash_pulse"
+    val stageTwoAlpha by animateFloatAsState(
+        targetValue = if (stageTwoVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "splash_stage_two_alpha"
     )
-    val spinState = infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "splash_spin"
-    )
-    val waveState = infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "splash_wave"
+
+    val stageTwoOffsetY by animateFloatAsState(
+        targetValue = if (stageTwoVisible) 0f else 18f,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "splash_stage_two_offset"
     )
 
     LaunchedEffect(replayKey) {
-        entered = true
+        stageOneVisible = true
         StudioSoundEngine.playStartupChime(context)
+
+        // Brief Stage 1 showcase before revealing typography & progress bar
+        launch {
+            delay(190L)
+            if (!exiting) stageTwoVisible = true
+        }
+
+        // Smoothly fill progress to 100% over ~1.3s
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 1300, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 1280, easing = FastOutSlowInEasing)
         )
-        if (!exiting && !didFinish) {
+
+        if (!exiting) {
+            delay(90L)
             exiting = true
-            delay(270L)
+            delay(260L)
             finishNow()
         }
     }
 
-    val bgBrush = remember(palette.bgTop, palette.bgMid, palette.bgBottom) {
-        Brush.verticalGradient(
-            colors = listOf(palette.bgTop, palette.bgMid, palette.bgBottom)
-        )
+    val baseBgBrush = remember(palette.bgTop, palette.bgMid, palette.bgBottom) {
+        Brush.verticalGradient(listOf(palette.bgTop, palette.bgMid, palette.bgBottom))
     }
-    val interactionSource = remember { MutableInteractionSource() }
+
+    val glowCap = palette.glowIntensity.coerceIn(0.2f, 1.0f).times(0.85f).coerceIn(0.18f, 0.85f)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = rootAlpha }
-            .background(bgBrush)
+            .background(baseBgBrush)
             .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = { triggerSkip() }
-            ),
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { triggerSkip() },
         contentAlignment = Alignment.Center
     ) {
-        // Subtle full-screen radial aura matching active theme preset
+        // Subtle ambient radial halo matching the active theme preset
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    val pulse = if (logoStyle == LogoAnimationStyle.NONE) 1f else pulseState.value
-                    alpha = (0.85f * palette.glowIntensity.coerceIn(0.3f, 1.0f)).coerceIn(0.28f, 0.85f)
-                    scaleX = 0.96f + (pulse - 1f) * 0.25f
-                    scaleY = 0.96f + (pulse - 1f) * 0.25f
-                }
+                .graphicsLayer { alpha = stageOneAlpha * glowCap }
         ) {
             val center = Offset(size.width * 0.5f, size.height * 0.44f)
-            val auraRadius = size.minDimension * 0.65f
+            val outerR = size.minDimension * 0.64f
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        palette.accent.copy(alpha = 0.26f),
-                        palette.liquidButton.copy(alpha = 0.14f),
+                        palette.accent.copy(alpha = 0.28f),
+                        palette.glowSecondary.copy(alpha = 0.14f),
+                        palette.liquidButton.copy(alpha = 0.08f),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = auraRadius
+                    radius = outerR
                 ),
-                radius = auraRadius,
+                radius = outerR,
                 center = center
             )
         }
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Spacer(modifier = Modifier.weight(1f))
-
             // Stage 1: Glowing Hexagon "M" Logo
             Box(
                 modifier = Modifier
@@ -235,165 +223,30 @@ fun SplashScreen(
                     .graphicsLayer {
                         scaleX = logoScale
                         scaleY = logoScale
+                        alpha = stageOneAlpha
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = size.width * 0.5f
-                    val cy = size.height * 0.5f
-                    val center = Offset(cx, cy)
-                    val hexRadius = size.minDimension * 0.34f
-
-                    // Optional style-specific halo fx
-                    when (logoStyle) {
-                        LogoAnimationStyle.PULSE -> {
-                            val haloR = size.minDimension * 0.44f * pulseState.value
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        palette.accent.copy(alpha = 0.34f),
-                                        palette.liquidButton.copy(alpha = 0.12f),
-                                        Color.Transparent
-                                    ),
-                                    center = center,
-                                    radius = haloR
-                                ),
-                                radius = haloR,
-                                center = center
-                            )
-                        }
-                        LogoAnimationStyle.SPIN_GLOW -> {
-                            val orbitR = size.minDimension * 0.43f
-                            rotate(degrees = spinState.value, pivot = center) {
-                                drawCircle(
-                                    brush = Brush.sweepGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            palette.accent.copy(alpha = 0.90f),
-                                            palette.liquidButton.copy(alpha = 0.72f),
-                                            Color.Transparent
-                                        ),
-                                        center = center
-                                    ),
-                                    radius = orbitR,
-                                    center = center,
-                                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-                                )
-                            }
-                        }
-                        LogoAnimationStyle.LIQUID_WAVE -> {
-                            val w1 = waveState.value
-                            val w2 = (w1 + 0.5f) % 1f
-                            drawCircle(
-                                color = palette.accent.copy(alpha = (1f - w1) * 0.45f),
-                                radius = hexRadius + (w1 * size.minDimension * 0.22f),
-                                center = center,
-                                style = Stroke(width = 2.5.dp.toPx())
-                            )
-                            drawCircle(
-                                color = palette.liquidButton.copy(alpha = (1f - w2) * 0.40f),
-                                radius = hexRadius + (w2 * size.minDimension * 0.22f),
-                                center = center,
-                                style = Stroke(width = 2.dp.toPx())
-                            )
-                        }
-                        LogoAnimationStyle.NONE -> {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        palette.accent.copy(alpha = 0.26f),
-                                        Color.Transparent
-                                    ),
-                                    center = center,
-                                    radius = size.minDimension * 0.44f
-                                ),
-                                radius = size.minDimension * 0.44f,
-                                center = center
-                            )
-                        }
-                    }
-
-                    // Outer hexagon glow path
-                    val outerHex = buildHexagonPath(cx, cy, hexRadius)
-                    val innerHex = buildHexagonPath(cx, cy, hexRadius * 0.87f)
-
-                    drawPath(
-                        path = outerHex,
-                        color = palette.accent.copy(alpha = 0.24f),
-                        style = Stroke(width = 10.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round)
-                    )
-                    drawPath(
-                        path = outerHex,
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                palette.accent,
-                                palette.liquidButton,
-                                palette.glowSecondary
-                            ),
-                            start = Offset(cx - hexRadius, cy - hexRadius),
-                            end = Offset(cx + hexRadius, cy + hexRadius)
-                        ),
-                        style = Stroke(width = 3.2.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round)
-                    )
-
-                    // Frosted dark glass fill inside hexagon
-                    drawPath(
-                        path = outerHex,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                palette.glassElevated.copy(alpha = 0.88f),
-                                palette.bgTop.copy(alpha = 0.92f)
-                            ),
-                            startY = cy - hexRadius,
-                            endY = cy + hexRadius
-                        )
-                    )
-                    drawPath(
-                        path = innerHex,
-                        color = Color.White.copy(alpha = 0.08f),
-                        style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round)
-                    )
-
-                    // Geometric glowing "M" monogram centered inside the hexagon
-                    val mHalfW = hexRadius * 0.42f
-                    val mTop = cy - hexRadius * 0.34f
-                    val mBottom = cy + hexRadius * 0.34f
-                    val mMidY = cy + hexRadius * 0.06f
-
-                    val mPath = Path().apply {
-                        moveTo(cx - mHalfW, mBottom)
-                        lineTo(cx - mHalfW, mTop)
-                        lineTo(cx, mMidY)
-                        lineTo(cx + mHalfW, mTop)
-                        lineTo(cx + mHalfW, mBottom)
-                    }
-
-                    drawPath(
-                        path = mPath,
-                        color = palette.accent.copy(alpha = 0.30f),
-                        style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-                    drawPath(
-                        path = mPath,
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.White,
-                                palette.accent,
-                                palette.liquidButton
-                            ),
-                            start = Offset(cx - mHalfW, mTop),
-                            end = Offset(cx + mHalfW, mBottom)
-                        ),
-                        style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-                }
+                SplashLogoMark(
+                    accent = palette.accent,
+                    buttonColor = palette.liquidButton,
+                    secondaryGlow = palette.glowSecondary,
+                    logoStyle = logoStyle,
+                    glowFactor = glowCap,
+                    active = !exiting
+                )
             }
 
             Spacer(modifier = Modifier.height(22.dp))
 
-            // Stage 2: Title, Subtitle & Animated Gradient Progress Bar
+            // Stage 2: Title, Subtitle, Progress Bar & Skip Hint
             Column(
-                modifier = Modifier.graphicsLayer { alpha = textAlpha },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = stageTwoAlpha
+                        translationY = stageTwoOffsetY
+                    },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -405,68 +258,306 @@ fun SplashScreen(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "Liquid Neural Forge · Gemini 4",
-                    color = palette.textSecondary,
+                    text = "Liquid Neural Forge \u00b7 Gemini 4",
+                    color = palette.accent.copy(alpha = 0.90f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.6.sp,
+                    letterSpacing = 0.9.sp,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(32.dp))
 
                 // Smooth animated gradient progress bar
-                Box(
+                SplashGradientProgressBar(
+                    progressProvider = { progress.value },
+                    accent = palette.accent,
+                    secondaryGlow = palette.glowSecondary,
+                    buttonColor = palette.liquidButton,
+                    trackColor = palette.textSecondary.copy(alpha = 0.16f),
                     modifier = Modifier
-                        .widthIn(max = 260.dp)
-                        .fillMaxWidth(0.76f)
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.White.copy(alpha = 0.10f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction = progress.value.coerceIn(0f, 1f))
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(
-                                        palette.accent,
-                                        palette.liquidButton,
-                                        palette.glowSecondary
-                                    )
-                                )
-                            )
+                        .fillMaxWidth()
+                        .widthIn(max = 264.dp)
+                        .height(6.dp)
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val percent = (progress.value * 100f).toInt().coerceIn(0, 100)
+                Text(
+                    text = if (percent < 100) "Initializing neural forge\u2026 $percent%" else "Ready",
+                    color = palette.textSecondary.copy(alpha = 0.85f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.4.sp
+                )
+
+                Spacer(modifier = Modifier.height(34.dp))
+
+                Text(
+                    text = "Tap anywhere to skip",
+                    color = palette.textSecondary.copy(alpha = 0.62f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Normal,
+                    letterSpacing = 0.8.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplashLogoMark(
+    accent: Color,
+    buttonColor: Color,
+    secondaryGlow: Color,
+    logoStyle: LogoAnimationStyle,
+    glowFactor: Float,
+    active: Boolean
+) {
+    val animValue: Float
+    val secondaryAnimValue: Float
+    if (active && logoStyle != LogoAnimationStyle.NONE) {
+        val infinite = rememberInfiniteTransition(label = "splash_logo_motion")
+        val a1 by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = when (logoStyle) {
+                        LogoAnimationStyle.SPIN_GLOW -> 2400
+                        LogoAnimationStyle.LIQUID_WAVE -> 1800
+                        else -> 1400
+                    },
+                    easing = if (logoStyle == LogoAnimationStyle.SPIN_GLOW) LinearEasing else FastOutSlowInEasing
+                ),
+                repeatMode = if (logoStyle == LogoAnimationStyle.PULSE) RepeatMode.Reverse else RepeatMode.Restart
+            ),
+            label = "splash_anim_primary"
+        )
+        val a2 by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "splash_anim_secondary"
+        )
+        animValue = a1
+        secondaryAnimValue = a2
+    } else {
+        animValue = 0.5f
+        secondaryAnimValue = 0f
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val center = Offset(cx, cy)
+        val hexRadius = size.minDimension * 0.34f
+
+        // Subtle inner radial glow behind hexagon
+        val glowScale = if (logoStyle == LogoAnimationStyle.PULSE) 0.92f + (animValue * 0.16f) else 1.0f
+        val innerGlowR = size.minDimension * 0.50f * glowScale
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.38f * glowFactor),
+                    secondaryGlow.copy(alpha = 0.16f * glowFactor),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = innerGlowR
+            ),
+            radius = innerGlowR,
+            center = center
+        )
+
+        // Optional style-specific orbital halo
+        when (logoStyle) {
+            LogoAnimationStyle.SPIN_GLOW -> {
+                rotate(degrees = animValue * 360f, pivot = center) {
+                    val ringR = hexRadius * 1.28f
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                accent.copy(alpha = 0.85f),
+                                secondaryGlow.copy(alpha = 0.65f),
+                                buttonColor.copy(alpha = 0.35f),
+                                Color.Transparent
+                            ),
+                            center = center
+                        ),
+                        startAngle = 0f,
+                        sweepAngle = 260f,
+                        useCenter = false,
+                        topLeft = Offset(cx - ringR, cy - ringR),
+                        size = Size(ringR * 2f, ringR * 2f),
+                        style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            LogoAnimationStyle.LIQUID_WAVE -> {
+                val wave1R = hexRadius * (1.0f + animValue * 0.44f)
+                val wave1A = (1f - animValue).coerceIn(0f, 1f) * 0.50f * glowFactor
+                drawPath(
+                    path = hexagonPath(center, wave1R),
+                    color = accent.copy(alpha = wave1A),
+                    style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round)
+                )
+                val w2 = (secondaryAnimValue + 0.5f) % 1f
+                val wave2R = hexRadius * (1.0f + w2 * 0.44f)
+                val wave2A = (1f - w2).coerceIn(0f, 1f) * 0.42f * glowFactor
+                drawPath(
+                    path = hexagonPath(center, wave2R),
+                    color = secondaryGlow.copy(alpha = wave2A),
+                    style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round)
+                )
+            }
 
-            Text(
-                text = "Tap anywhere to skip",
-                color = palette.textSecondary.copy(alpha = 0.72f),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.4.sp,
-                modifier = Modifier
-                    .padding(bottom = 26.dp)
-                    .graphicsLayer { alpha = textAlpha }
+            LogoAnimationStyle.PULSE -> {
+                val pulseRingR = hexRadius * (1.16f + animValue * 0.12f)
+                drawPath(
+                    path = hexagonPath(center, pulseRingR),
+                    color = accent.copy(alpha = (0.18f + animValue * 0.24f) * glowFactor),
+                    style = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round)
+                )
+            }
+
+            LogoAnimationStyle.NONE -> Unit
+        }
+
+        // Main hexagon dark glass backing
+        val hexPath = hexagonPath(center, hexRadius)
+        drawPath(
+            path = hexPath,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    buttonColor.copy(alpha = 0.28f),
+                    Color(0xD6080D1B),
+                    accent.copy(alpha = 0.18f)
+                ),
+                start = Offset(cx - hexRadius, cy - hexRadius),
+                end = Offset(cx + hexRadius, cy + hexRadius)
+            )
+        )
+
+        // Glowing hexagon border stroke
+        drawPath(
+            path = hexPath,
+            brush = Brush.linearGradient(
+                colors = listOf(accent, secondaryGlow, buttonColor),
+                start = Offset(cx - hexRadius, cy - hexRadius),
+                end = Offset(cx + hexRadius, cy + hexRadius)
+            ),
+            style = Stroke(width = 3.2.dp.toPx(), join = StrokeJoin.Round)
+        )
+
+        // Inner hairline hexagon rim
+        drawPath(
+            path = hexagonPath(center, hexRadius * 0.84f),
+            color = accent.copy(alpha = 0.24f),
+            style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round)
+        )
+
+        // Geometric "M" monogram inside the hexagon
+        val w = hexRadius * 0.84f
+        val h = hexRadius * 0.70f
+        val left = cx - w * 0.5f
+        val right = cx + w * 0.5f
+        val top = cy - h * 0.46f
+        val bottom = cy + h * 0.48f
+        val midBottom = cy + h * 0.08f
+
+        val mPath = Path().apply {
+            moveTo(left, bottom)
+            lineTo(left, top)
+            lineTo(cx, midBottom)
+            lineTo(right, top)
+            lineTo(right, bottom)
+        }
+
+        // Soft M bloom stroke
+        drawPath(
+            path = mPath,
+            color = accent.copy(alpha = 0.34f * glowFactor),
+            style = Stroke(
+                width = 9.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+
+        // Crisp M foreground stroke
+        drawPath(
+            path = mPath,
+            brush = Brush.linearGradient(
+                colors = listOf(Color.White, accent, secondaryGlow),
+                start = Offset(left, top),
+                end = Offset(right, bottom)
+            ),
+            style = Stroke(
+                width = 4.2.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+    }
+}
+
+@Composable
+private fun SplashGradientProgressBar(
+    progressProvider: () -> Float,
+    accent: Color,
+    secondaryGlow: Color,
+    buttonColor: Color,
+    trackColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier.clip(RoundedCornerShape(999.dp))
+    ) {
+        val barHeight = size.height
+        val radius = CornerRadius(barHeight / 2f, barHeight / 2f)
+        val p = progressProvider().coerceIn(0f, 1f)
+
+        // Track
+        drawRoundRect(
+            color = trackColor,
+            topLeft = Offset.Zero,
+            size = size,
+            cornerRadius = radius
+        )
+
+        // Animated gradient fill
+        val fillWidth = (size.width * p).coerceAtLeast(0f)
+        if (fillWidth > 1f) {
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(buttonColor, accent, secondaryGlow, Color.White.copy(alpha = 0.92f)),
+                    startX = 0f,
+                    endX = fillWidth.coerceAtLeast(1f)
+                ),
+                topLeft = Offset.Zero,
+                size = Size(fillWidth, barHeight),
+                cornerRadius = radius
             )
         }
     }
 }
 
-private fun buildHexagonPath(cx: Float, cy: Float, radius: Float): Path {
+private fun hexagonPath(center: Offset, radius: Float): Path {
     return Path().apply {
         for (i in 0 until 6) {
-            val angleRad = (i * 60.0 - 90.0) * PI / 180.0
-            val x = cx + (radius * cos(angleRad)).toFloat()
-            val y = cy + (radius * sin(angleRad)).toFloat()
+            val angleRad = (60.0 * i - 90.0) * PI / 180.0
+            val x = center.x + (radius * cos(angleRad)).toFloat()
+            val y = center.y + (radius * sin(angleRad)).toFloat()
             if (i == 0) moveTo(x, y) else lineTo(x, y)
         }
         close()
