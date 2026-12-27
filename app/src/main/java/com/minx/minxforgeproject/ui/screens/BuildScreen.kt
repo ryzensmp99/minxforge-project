@@ -65,7 +65,6 @@ import com.minx.minxforgeproject.model.StudioSettings
 import com.minx.minxforgeproject.ui.components.GlassCard
 import com.minx.minxforgeproject.ui.components.GlassDropdownSelector
 import com.minx.minxforgeproject.ui.components.GlassSectionHeader
-import com.minx.minxforgeproject.ui.components.GlassToggleRow
 import com.minx.minxforgeproject.ui.components.LiquidActionButton
 import com.minx.minxforgeproject.ui.components.LiquidSelectableChip
 import com.minx.minxforgeproject.ui.components.StatusPill
@@ -94,22 +93,11 @@ fun BuildScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Sticky Top Update Mode Banner
+        // Sticky Top Update Mode Banner (if updating an existing project)
         AnimatedVisibility(visible = isUpdateMode) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(0xFF2E1065).copy(alpha = 0.85f),
-                                Color(0xFF1E1B4B).copy(alpha = 0.85f)
-                            )
-                        )
-                    )
-                    .border(1.dp, palette.accent, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = palette.accent
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -118,271 +106,350 @@ fun BuildScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = null,
-                            tint = palette.accent,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(palette.accent.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Updating",
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Column {
                             Text(
-                                text = "Updating: ${buildConfig.updateTargetProjectName ?: buildConfig.projectName}",
-                                color = palette.textPrimary,
-                                fontSize = 13.sp,
+                                text = "Project Update Mode Active",
+                                color = palette.accent,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${buildConfig.existingFilesForUpdate.size} base files loaded in memory",
+                                text = "Applying modifications to '${buildConfig.updateTargetProjectName ?: buildConfig.projectName}'",
                                 color = palette.textSecondary,
-                                fontSize = 11.sp
+                                fontSize = 12.sp
                             )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(palette.error.copy(alpha = 0.15f))
-                            .border(1.dp, palette.error.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                            .clickable { onExitUpdateMode() }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    IconButton(
+                        onClick = onExitUpdateMode,
+                        modifier = Modifier.size(32.dp)
                     ) {
-                        Text(
-                            text = "Cancel Update",
-                            color = palette.error,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Exit Update Mode",
+                            tint = palette.textSecondary
                         )
                     }
                 }
             }
         }
 
-        // Screen Title Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isUpdateMode) "MinxForge Update Studio" else "MinxForge Build Studio",
-                    color = palette.textPrimary,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = if (isUpdateMode) "Incremental workspace update mode" else "Dynamic synthesis & multi-file generation",
-                    color = palette.textSecondary,
-                    fontSize = 12.sp
-                )
-            }
-            StatusPill(
-                text = activeModelId,
-                color = palette.accent
-            )
-        }
-
-        // Build Mode Tabs
-        GlassCard {
-            GlassSectionHeader(
-                title = "Workspace Mode",
-                subtitle = "Choose target framework or standalone environment",
-                icon = Icons.Default.Layers
-            )
-            Spacer(modifier = Modifier.height(10.dp))
+        // Studio Header Status Card
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                BuildMode.entries.forEach { mode ->
-                    LiquidSelectableChip(
-                        selected = buildConfig.mode == mode,
-                        label = mode.label,
-                        onClick = {
-                            onUpdateConfig { it.copy(mode = mode) }
-                        }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "MinxForge Build Studio",
+                            color = palette.textPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "Engineered Multi-File Synthesis",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+
+                StatusPill(
+                    text = activeModelId,
+                    color = palette.accent,
+                    pulse = isBuilding
+                )
+            }
+        }
+
+        // Mode Selector: Plugin, Mod, App, Script, My Edition
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassSectionHeader(
+                    title = "Build Target Mode",
+                    subtitle = "Select synthesis template and target architecture",
+                    icon = Icons.Filled.Layers
+                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BuildMode.values().forEach { mode ->
+                        val isSelected = buildConfig.mode == mode
+                        LiquidSelectableChip(
+                            selected = isSelected,
+                            onClick = {
+                                onUpdateConfig { current ->
+                                    val defaultTarget = when (mode) {
+                                        BuildMode.PLUGIN -> BuildOptions.pluginPlatforms.first()
+                                        BuildMode.MOD -> BuildOptions.modLoaders.first()
+                                        BuildMode.APP -> BuildOptions.appTargets.first()
+                                        BuildMode.SCRIPT -> BuildOptions.scriptTypes.first()
+                                        BuildMode.LAUNCHER -> BuildOptions.launcherEngines.first()
+                                    }
+                                    val defaultMc = "All Versions (Universal: 1.21+ & 26.x)"
+                                    val mappedJava = BuildOptions.mapMinecraftVersionToJava(defaultMc)
+                                    current.copy(
+                                        mode = mode,
+                                        targetPlatform = defaultTarget,
+                                        minecraftVersion = defaultMc,
+                                        javaVersion = mappedJava
+                                    )
+                                }
+                            },
+                            icon = modeIcon(mode),
+                            label = mode.label,
+                            badge = mode.badge
+                        )
+                    }
+                }
+            }
+        }
+
+        // Dynamic Configuration Options per Mode
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                GlassSectionHeader(
+                    title = "Configuration & Runtimes",
+                    subtitle = "Exact version targets and execution environment",
+                    icon = Icons.Filled.Tune
+                )
+
+                when (buildConfig.mode) {
+                    BuildMode.PLUGIN -> {
+                        GlassDropdownSelector(
+                            label = "Server Platform",
+                            options = BuildOptions.pluginPlatforms,
+                            selected = buildConfig.targetPlatform,
+                            onSelect = { onUpdateConfig { c -> c.copy(targetPlatform = it) } }
+                        )
+
+                        GlassDropdownSelector(
+                            label = "Minecraft Version",
+                            options = BuildOptions.minecraftVersions,
+                            selected = buildConfig.minecraftVersion,
+                            onSelect = { selectedMc ->
+                                val mappedJava = BuildOptions.mapMinecraftVersionToJava(selectedMc)
+                                onUpdateConfig { c ->
+                                    c.copy(
+                                        minecraftVersion = selectedMc,
+                                        javaVersion = mappedJava
+                                    )
+                                }
+                            }
+                        )
+
+                        GlassDropdownSelector(
+                            label = "Java Runtime (Auto-synced to Minecraft version)",
+                            options = BuildOptions.javaVersions,
+                            selected = buildConfig.javaVersion,
+                            onSelect = { onUpdateConfig { c -> c.copy(javaVersion = it) } }
+                        )
+                    }
+
+                    BuildMode.MOD -> {
+                        GlassDropdownSelector(
+                            label = "Mod Loader",
+                            options = BuildOptions.modLoaders,
+                            selected = buildConfig.targetPlatform,
+                            onSelect = { onUpdateConfig { c -> c.copy(targetPlatform = it) } }
+                        )
+
+                        GlassDropdownSelector(
+                            label = "Minecraft Version",
+                            options = BuildOptions.minecraftVersions,
+                            selected = buildConfig.minecraftVersion,
+                            onSelect = { selectedMc ->
+                                val mappedJava = BuildOptions.mapMinecraftVersionToJava(selectedMc)
+                                onUpdateConfig { c ->
+                                    c.copy(
+                                        minecraftVersion = selectedMc,
+                                        javaVersion = mappedJava
+                                    )
+                                }
+                            }
+                        )
+
+                        GlassDropdownSelector(
+                            label = "Java Runtime (Auto-synced to Minecraft version)",
+                            options = BuildOptions.javaVersions,
+                            selected = buildConfig.javaVersion,
+                            onSelect = { onUpdateConfig { c -> c.copy(javaVersion = it) } }
+                        )
+                    }
+
+                    BuildMode.APP -> {
+                        GlassDropdownSelector(
+                            label = "Application Target",
+                            options = BuildOptions.appTargets,
+                            selected = buildConfig.targetPlatform,
+                            onSelect = { onUpdateConfig { c -> c.copy(targetPlatform = it) } }
+                        )
+                    }
+
+                    BuildMode.SCRIPT -> {
+                        GlassDropdownSelector(
+                            label = "Script / Panel Type",
+                            options = BuildOptions.scriptTypes,
+                            selected = buildConfig.scriptType,
+                            onSelect = { onUpdateConfig { c -> c.copy(scriptType = it) } }
+                        )
+                    }
+
+                    BuildMode.LAUNCHER -> {
+                        GlassDropdownSelector(
+                            label = "Standalone Launcher Core",
+                            options = BuildOptions.launcherEngines,
+                            selected = buildConfig.launcherEngine,
+                            onSelect = { onUpdateConfig { c -> c.copy(launcherEngine = it) } }
+                        )
+
+                        GlassDropdownSelector(
+                            label = "Target Minecraft Version",
+                            options = BuildOptions.minecraftVersions,
+                            selected = buildConfig.minecraftVersion,
+                            onSelect = { selectedMc ->
+                                val mappedJava = BuildOptions.mapMinecraftVersionToJava(selectedMc)
+                                onUpdateConfig { c ->
+                                    c.copy(
+                                        minecraftVersion = selectedMc,
+                                        javaVersion = mappedJava
+                                    )
+                                }
+                            }
+                        )
+
+                        GlassDropdownSelector(
+                            label = "Bundled Java Runtime (Auto-synced to Minecraft version)",
+                            options = BuildOptions.javaVersions,
+                            selected = buildConfig.javaVersion,
+                            onSelect = { onUpdateConfig { c -> c.copy(javaVersion = it) } }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Project Identity & Instructions (ONLY Repository Name and AI Build Prompt)
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                GlassSectionHeader(
+                    title = "Project Identity & Instructions",
+                    subtitle = "Repository naming and custom logic prompt",
+                    icon = Icons.Filled.Code
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Repository Name",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    OutlinedTextField(
+                        value = buildConfig.projectName,
+                        onValueChange = { name ->
+                            onUpdateConfig { it.copy(projectName = name) }
+                        },
+                        placeholder = { Text("e.g. MinxSuperPlugin", color = palette.textSecondary.copy(alpha = 0.5f)) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
+                            focusedContainerColor = palette.glassSurface,
+                            unfocusedContainerColor = palette.glassSurface
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "AI Build Prompt (Features, commands, logic)",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    OutlinedTextField(
+                        value = buildConfig.prompt,
+                        onValueChange = { p ->
+                            onUpdateConfig { it.copy(prompt = p) }
+                        },
+                        placeholder = {
+                            Text(
+                                "Describe the complete architecture, commands, listeners, configs, UI flows, and custom logic to synthesize...",
+                                color = palette.textSecondary.copy(alpha = 0.5f),
+                                fontSize = 13.sp
+                            )
+                        },
+                        minLines = 4,
+                        maxLines = 10,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
+                            focusedContainerColor = palette.glassSurface,
+                            unfocusedContainerColor = palette.glassSurface
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
         }
 
-        // Target Configuration
-        GlassCard {
-            GlassSectionHeader(
-                title = "Target Engine & Version",
-                subtitle = buildConfig.mode.subtitle,
-                icon = Icons.Default.Tune
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            when (buildConfig.mode) {
-                BuildMode.PLUGIN -> {
-                    GlassDropdownSelector(
-                        label = "Server Platform",
-                        options = BuildOptions.pluginPlatforms,
-                        selected = buildConfig.targetPlatform,
-                        onSelect = { p -> onUpdateConfig { it.copy(targetPlatform = p) } }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    GlassDropdownSelector(
-                        label = "Target Minecraft Version",
-                        options = BuildOptions.minecraftVersions,
-                        selected = buildConfig.targetVersion,
-                        onSelect = { v -> onUpdateConfig { it.copy(targetVersion = v) } }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    GlassDropdownSelector(
-                        label = "Java Runtime Toolchain",
-                        options = BuildOptions.javaVersions,
-                        selected = buildConfig.javaVersion,
-                        onSelect = { j -> onUpdateConfig { it.copy(javaVersion = j) } }
-                    )
-                }
-                BuildMode.MOD -> {
-                    GlassDropdownSelector(
-                        label = "Mod Loader",
-                        options = BuildOptions.modLoaders,
-                        selected = buildConfig.targetPlatform,
-                        onSelect = { p -> onUpdateConfig { it.copy(targetPlatform = p) } }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    GlassDropdownSelector(
-                        label = "Target Minecraft Version",
-                        options = BuildOptions.minecraftVersions,
-                        selected = buildConfig.targetVersion,
-                        onSelect = { v -> onUpdateConfig { it.copy(targetVersion = v) } }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    GlassDropdownSelector(
-                        label = "Java Runtime Toolchain",
-                        options = BuildOptions.javaVersions,
-                        selected = buildConfig.javaVersion,
-                        onSelect = { j -> onUpdateConfig { it.copy(javaVersion = j) } }
-                    )
-                }
-                BuildMode.APP -> {
-                    GlassDropdownSelector(
-                        label = "Application Target",
-                        options = BuildOptions.appTargets,
-                        selected = buildConfig.targetPlatform,
-                        onSelect = { p -> onUpdateConfig { it.copy(targetPlatform = p) } }
-                    )
-                }
-                BuildMode.SCRIPT -> {
-                    GlassDropdownSelector(
-                        label = "Script Type",
-                        options = BuildOptions.scriptTypes,
-                        selected = buildConfig.targetPlatform,
-                        onSelect = { p -> onUpdateConfig { it.copy(targetPlatform = p) } }
-                    )
-                }
-                BuildMode.LAUNCHER -> {
-                    GlassDropdownSelector(
-                        label = "Launcher Base Engine",
-                        options = BuildOptions.launcherEngines,
-                        selected = buildConfig.targetPlatform,
-                        onSelect = { p -> onUpdateConfig { it.copy(targetPlatform = p) } }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    GlassDropdownSelector(
-                        label = "JVM Garbage Collector Preset",
-                        options = BuildOptions.launcherJvmPresets,
-                        selected = buildConfig.javaVersion,
-                        onSelect = { j -> onUpdateConfig { it.copy(javaVersion = j) } }
-                    )
-                }
-            }
-        }
-
-        // Project Details & Prompt
-        GlassCard {
-            GlassSectionHeader(
-                title = "Project Identity & Instructions",
-                subtitle = "Name, repository, and custom AI prompt specifications",
-                icon = Icons.Default.Code
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            OutlinedTextField(
-                value = buildConfig.projectName,
-                onValueChange = { n -> onUpdateConfig { it.copy(projectName = n) } },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Project Name") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = palette.glassElevated,
-                    unfocusedContainerColor = palette.glassSurface,
-                    focusedBorderColor = palette.accent,
-                    unfocusedBorderColor = palette.accent.copy(alpha = 0.25f),
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary
-                )
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = buildConfig.githubRepoName,
-                onValueChange = { r -> onUpdateConfig { it.copy(githubRepoName = r) } },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("GitHub Repo (optional)") },
-                placeholder = { Text(buildConfig.projectName.lowercase().replace(" ", "-")) },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = palette.glassElevated,
-                    unfocusedContainerColor = palette.glassSurface,
-                    focusedBorderColor = palette.accent,
-                    unfocusedBorderColor = palette.accent.copy(alpha = 0.25f),
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary
-                )
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = buildConfig.prompt,
-                onValueChange = { p -> onUpdateConfig { it.copy(prompt = p) } },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(120.dp),
-                label = { Text(if (isUpdateMode) "Update Instructions (What to modify/add)" else "AI Build Prompt (Features, commands, logic)") },
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = palette.glassElevated,
-                    unfocusedContainerColor = palette.glassSurface,
-                    focusedBorderColor = palette.accent,
-                    unfocusedBorderColor = palette.accent.copy(alpha = 0.25f),
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary
-                )
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            GlassToggleRow(
-                title = "Auto GitHub Commit",
-                subtitle = "Commit real workspace files immediately after build",
-                checked = buildConfig.pushToGithubOnSuccess,
-                onCheckedChange = { ch -> onUpdateConfig { it.copy(pushToGithubOnSuccess = ch) } }
-            )
-        }
-
-        // Primary Action Button
+        // Master Build Action Button
         LiquidActionButton(
-            text = if (isBuilding) "Synthesizing Workspace..." else if (isUpdateMode) "✓ Update Project" else "⚡ Build Full Project",
-            icon = if (isBuilding) Icons.Default.AutoAwesome else Icons.Default.RocketLaunch,
-            enabled = !isBuilding,
-            onClick = onBuildClick
+            text = when {
+                isBuilding -> "Synthesizing Code Structure..."
+                isUpdateMode -> "Apply Update to Project"
+                else -> "Generate & Build Project"
+            },
+            onClick = onBuildClick,
+            enabled = !isBuilding && buildConfig.projectName.isNotBlank(),
+            icon = if (isBuilding) null else Icons.Filled.RocketLaunch,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(18.dp))
     }
+}
+
+private fun modeIcon(mode: BuildMode): ImageVector = when (mode) {
+    BuildMode.PLUGIN -> Icons.Filled.Extension
+    BuildMode.MOD -> Icons.Filled.SportsEsports
+    BuildMode.APP -> Icons.Filled.Smartphone
+    BuildMode.SCRIPT -> Icons.Filled.Terminal
+    BuildMode.LAUNCHER -> Icons.Filled.PlayArrow
 }
