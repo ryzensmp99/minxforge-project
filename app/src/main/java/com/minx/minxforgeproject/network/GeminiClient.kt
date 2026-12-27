@@ -4,7 +4,6 @@ import com.minx.minxforgeproject.engine.GeminiEngine
 import com.minx.minxforgeproject.engine.MinxForgeConfigStore
 import com.minx.minxforgeproject.model.GeneratedFile
 import com.minx.minxforgeproject.model.LogLevel
-import java.util.Locale
 
 data class GeminiGenerationResult(
     val success: Boolean,
@@ -38,11 +37,12 @@ object GeminiClient {
         smartFallback: Boolean,
         onLog: (LogLevel, String) -> Unit
     ): GeminiPingResult {
+        val safeModel = GeminiEngine.sanitizePreferredModel(preferredModelId)
         val outcome = GeminiEngine.ping(
             apiKey = apiKey,
-            preferredModelId = preferredModelId,
+            preferredModelId = safeModel,
             autoFallbackEnabled = smartFallback,
-            maxRetryAttempts = 4,
+            maxRetryAttempts = if (smartFallback) EXACT_FALLBACK_ORDER.size else 1,
             onLog = onLog
         )
         return GeminiPingResult(
@@ -61,12 +61,13 @@ object GeminiClient {
         existingFilesForUpdate: List<GeneratedFile> = emptyList(),
         onLog: (LogLevel, String) -> Unit = { _, _ -> }
     ): GeminiGenerationResult {
+        val safeModel = GeminiEngine.sanitizePreferredModel(preferredModelId)
         val outcome = GeminiEngine.generate(
             apiKey = apiKey,
             prompt = prompt,
-            preferredModelId = preferredModelId,
+            preferredModelId = safeModel,
             autoFallbackEnabled = autoFallbackEnabled,
-            maxRetryAttempts = maxRetryAttempts,
+            maxRetryAttempts = maxRetryAttempts.coerceAtLeast(1),
             existingFilesForUpdate = existingFilesForUpdate,
             onLog = onLog
         )
