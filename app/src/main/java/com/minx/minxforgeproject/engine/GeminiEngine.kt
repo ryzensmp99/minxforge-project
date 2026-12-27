@@ -11,11 +11,9 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 data class EnginePingOutcome(
     val success: Boolean,
@@ -49,8 +47,14 @@ object GeminiEngine {
         "gemini-3.1-pro-preview"
     )
 
+    private val BLOCKED_MODELS: Set<String> = setOf(
+        "gemini-4-carbon",
+        "gemini-4-argon"
+    )
+
     fun sanitizePreferredModel(modelId: String): String {
         val clean = modelId.trim()
+        if (clean in BLOCKED_MODELS) return FALLBACK_ORDER.first()
         return if (clean in FALLBACK_ORDER) clean else FALLBACK_ORDER.first()
     }
 
@@ -61,22 +65,31 @@ object GeminiEngine {
         maxRetryAttempts: Int,
         onLog: (LogLevel, String) -> Unit
     ): EnginePingOutcome = withContext(Dispatchers.IO) {
-        val candidates = if (autoFallbackEnabled) {
-            listOf(sanitizePreferredModel(preferredModelId)) + FALLBACK_ORDER.filterNot { it == preferredModelId }
-        } else {
-            listOf(sanitizePreferredModel(preferredModelId))
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            return@withContext EnginePingOutcome(false, sanitizePreferredModel(preferredModelId), "Gemini API key is missing.")
         }
 
-        for (model in candidates.take(maxRetryAttempts)) {
+        val primary = sanitizePreferredModel(preferredModelId)
+        val candidates = if (autoFallbackEnabled) {
+            listOf(primary) + FALLBACK_ORDER.filterNot { it == primary }
+        } else {
+            listOf(primary)
+        }
+        val attemptLimit = maxRetryAttempts.coerceIn(1, candidates.size)
+
+        for ((index, model) in candidates.take(attemptLimit).withIndex()) {
+            var conn: HttpURLConnection? = null
             try {
                 onLog(LogLevel.API, "Testing connection with $model...")
-                val url = URL("$BASE_URL/$model:generateContent?key=$apiKey")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
+                val url = URL("$BASE_URL/$model:generateContent?key=$cleanKey")
+                conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 30_000
-                    readTimeout = 30_000
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Accept", "application/json")
                 }
 
                 val body = JSONObject().apply {
@@ -87,20 +100,31 @@ object GeminiEngine {
                     }))
                 }
 
-                OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { it.write(body.toString()) }
+                OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use {
+                    it.write(body.toString())
+                    it.flush()
+                }
 
                 val code = conn.responseCode
                 if (code in 200..299) {
                     onLog(LogLevel.SUCCESS, "$model responded HTTP $code")
                     return@withContext EnginePingOutcome(true, model, "Connected to $model")
                 } else {
-                    onLog(LogLevel.WARN, "$model returned HTTP $code")
+                    val errBody = readStream(conn.errorStream)
+                    onLog(LogLevel.WARN, "$model returned HTTP $code: ${extractApiError(errBody, code)}")
                 }
             } catch (e: Throwable) {
-                onLog(LogLevel.WARN, "Failed to reach $model: ${e.message}")
+                onLog(LogLevel.WARN, "Failed to reach $model: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                conn?.disconnect()
+            }
+
+            if (autoFallbackEnabled && index + 1 < attemptLimit) {
+                val nextModel = candidates[index + 1]
+                onLog(LogLevel.FALLBACK, "Auto-Fallback switching ping from $model -> $nextModel")
             }
         }
-        EnginePingOutcome(false, preferredModelId, "Could not connect to any Gemini model candidate.")
+        EnginePingOutcome(false, primary, "Could not connect to any Gemini model candidate.")
     }
 
     suspend fun generate(
@@ -112,83 +136,186 @@ object GeminiEngine {
         existingFilesForUpdate: List<GeneratedFile> = emptyList(),
         onLog: (LogLevel, String) -> Unit
     ): EngineGenerationOutcome = withContext(Dispatchers.IO) {
-        val candidates = if (autoFallbackEnabled) {
-            listOf(sanitizePreferredModel(preferredModelId)) + FALLBACK_ORDER.filterNot { it == preferredModelId }
-        } else {
-            listOf(sanitizePreferredModel(preferredModelId))
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            return@withContext EngineGenerationOutcome(
+                success = false,
+                modelUsed = sanitizePreferredModel(preferredModelId),
+                rawText = "",
+                files = emptyList(),
+                errorMessage = "Gemini API key is missing. Add it in Settings."
+            )
         }
+
+        val primary = sanitizePreferredModel(preferredModelId)
+        val candidates = if (autoFallbackEnabled) {
+            listOf(primary) + FALLBACK_ORDER.filterNot { it == primary }
+        } else {
+            listOf(primary)
+        }
+        val attemptLimit = maxRetryAttempts.coerceIn(1, candidates.size)
 
         val attempted = mutableListOf<String>()
         var lastError: String? = null
 
-        for (model in candidates.take(maxRetryAttempts)) {
+        for ((index, model) in candidates.take(attemptLimit).withIndex()) {
             attempted.add(model)
+            var conn: HttpURLConnection? = null
             try {
-                onLog(LogLevel.LLM, "Calling model $model...")
-                val url = URL("$BASE_URL/$model:generateContent?key=$apiKey")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
+                onLog(LogLevel.MODEL, "Active model: $model (connect=${CONNECT_TIMEOUT_MS / 1000}s, read=${READ_TIMEOUT_MS / 1000}s)")
+                val url = URL("$BASE_URL/$model:generateContent?key=$cleanKey")
+                conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Accept", "application/json")
+                }
+
+                val finalPrompt = if (existingFilesForUpdate.isNotEmpty() && !prompt.contains("EXISTING WORKSPACE FILES", ignoreCase = true)) {
+                    buildString {
+                        append(prompt)
+                        append("\n\nEXISTING FILES CONTEXT (preserve working logic):\n")
+                        existingFilesForUpdate.take(15).forEach { gf ->
+                            append("--- FILE: ").append(gf.path).append(" ---\n")
+                            append(gf.content.take(1200)).append("\n\n")
+                        }
+                    }
+                } else {
+                    prompt
                 }
 
                 val body = JSONObject().apply {
                     put("contents", JSONArray().put(JSONObject().apply {
                         put("parts", JSONArray().put(JSONObject().apply {
-                            put("text", prompt)
+                            put("text", finalPrompt)
                         }))
                     }))
                     put("generationConfig", JSONObject().apply {
-                        put("temperature", 0.2)
-                        put("maxOutputTokens", 8192)
+                        put("temperature", 0.25)
+                        put("maxOutputTokens", 65536)
                     })
                 }
 
-                OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { it.write(body.toString()) }
+                OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use {
+                    it.write(body.toString())
+                    it.flush()
+                }
 
                 val code = conn.responseCode
                 if (code in 200..299) {
-                    val resp = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use(BufferedReader::readText)
-                    val json = JSONObject(resp)
-                    val candidatesArr = json.optJSONArray("candidates")
-                    val firstCandidate = candidatesArr?.optJSONObject(0)
-                    val content = firstCandidate?.optJSONObject("content")
-                    val parts = content?.optJSONArray("parts")
-                    val rawText = parts?.optJSONObject(0)?.optString("text", "") ?: ""
-
-                    val files = ProjectParser.parseFiles(rawText)
-                    if (files.isNotEmpty()) {
-                        onLog(LogLevel.SUCCESS, "$model synthesized ${files.size} workspace files.")
-                        return@withContext EngineGenerationOutcome(
-                            success = true,
-                            modelUsed = model,
-                            rawText = rawText,
-                            files = files,
-                            attemptedModels = attempted
-                        )
+                    val rawResponse = readStream(conn.inputStream)
+                    val extractedText = extractCandidateText(rawResponse)
+                    if (extractedText.isBlank()) {
+                        lastError = "$model returned an empty response body."
+                        onLog(LogLevel.WARN, lastError!!)
                     } else {
-                        onLog(LogLevel.WARN, "$model generated text but 0 valid files were parsed.")
+                        val files = ProjectParser.parseFiles(extractedText)
+                        if (files.isNotEmpty()) {
+                            if (ProjectParser.isResponseTruncated(extractedText)) {
+                                onLog(LogLevel.WARN, "$model output hit token boundary; recovered ${files.size} complete files.")
+                            }
+                            onLog(LogLevel.SUCCESS, "$model generated ${files.size} workspace files.")
+                            return@withContext EngineGenerationOutcome(
+                                success = true,
+                                modelUsed = model,
+                                rawText = extractedText,
+                                files = files,
+                                attemptedModels = attempted.toList()
+                            )
+                        } else {
+                            lastError = "$model returned text without parseable workspace files."
+                            onLog(LogLevel.WARN, lastError!!)
+                        }
                     }
                 } else {
-                    val errResp = conn.errorStream?.bufferedReader(StandardCharsets.UTF_8)?.use(BufferedReader::readText)
-                    lastError = "HTTP $code: $errResp"
-                    onLog(LogLevel.FALLBACK, "Model $model failed with HTTP $code, triggering fallback...")
+                    val errBody = readStream(conn.errorStream)
+                    val reason = extractApiError(errBody, code)
+                    lastError = "$model HTTP $code: $reason"
+                    val retryable = code in setOf(404, 408, 409, 429, 500, 502, 503, 504)
+                    onLog(if (retryable) LogLevel.WARN else LogLevel.ERROR, lastError!!)
+                    if (!retryable && code in 400..403 && !autoFallbackEnabled) {
+                        return@withContext EngineGenerationOutcome(
+                            success = false,
+                            modelUsed = model,
+                            rawText = "",
+                            files = emptyList(),
+                            errorMessage = lastError,
+                            attemptedModels = attempted.toList()
+                        )
+                    }
                 }
+            } catch (e: SocketTimeoutException) {
+                lastError = "$model timed out after ${READ_TIMEOUT_MS / 1000}s: ${e.message ?: "SocketTimeoutException"}"
+                onLog(LogLevel.WARN, lastError!!)
             } catch (e: Throwable) {
-                lastError = e.message
-                onLog(LogLevel.FALLBACK, "Model $model threw exception: ${e.message}, falling back...")
+                lastError = "$model error: ${e.message ?: e.javaClass.simpleName}"
+                onLog(LogLevel.WARN, lastError!!)
+            } finally {
+                conn?.disconnect()
+            }
+
+            if (autoFallbackEnabled && index + 1 < attemptLimit) {
+                val nextModel = candidates[index + 1]
+                onLog(LogLevel.FALLBACK, "Auto-Fallback switching from $model -> $nextModel")
             }
         }
 
         EngineGenerationOutcome(
             success = false,
-            modelUsed = attempted.lastOrNull() ?: preferredModelId,
+            modelUsed = attempted.lastOrNull() ?: primary,
             rawText = "",
             files = emptyList(),
-            errorMessage = lastError ?: "All candidate models failed.",
-            attemptedModels = attempted
+            errorMessage = lastError ?: "All Gemini model candidates failed.",
+            attemptedModels = attempted.toList()
         )
+    }
+
+    private fun readStream(stream: java.io.InputStream?): String {
+        if (stream == null) return ""
+        return BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { reader ->
+            val sb = StringBuilder()
+            var line: String?
+            while (reader.readLine().also { line = it } != null) {
+                sb.append(line).append('\n')
+            }
+            sb.toString()
+        }
+    }
+
+    private fun extractCandidateText(rawJson: String): String {
+        if (rawJson.isBlank()) return ""
+        return try {
+            val root = JSONObject(rawJson)
+            val candidates = root.optJSONArray("candidates") ?: return ""
+            if (candidates.length() == 0) return ""
+            val first = candidates.optJSONObject(0) ?: return ""
+            val content = first.optJSONObject("content") ?: return ""
+            val parts = content.optJSONArray("parts") ?: return ""
+            val sb = StringBuilder()
+            for (i in 0 until parts.length()) {
+                val part = parts.optJSONObject(i) ?: continue
+                val text = part.optString("text", "")
+                if (text.isNotEmpty()) {
+                    if (sb.isNotEmpty()) sb.append('\n')
+                    sb.append(text)
+                }
+            }
+            sb.toString()
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun extractApiError(errBody: String, code: Int): String {
+        if (errBody.isBlank()) return "HTTP $code"
+        return try {
+            val root = JSONObject(errBody)
+            val err = root.optJSONObject("error")
+            err?.optString("message", "HTTP $code")?.take(220) ?: errBody.take(220)
+        } catch (_: Throwable) {
+            errBody.take(220)
+        }
     }
 }
