@@ -1,13 +1,17 @@
 package com.minx.minxforgeproject.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import com.minx.minxforgeproject.model.StudioSettings
-import com.minx.minxforgeproject.model.ThemeCatalog
 
 data class LiquidPalette(
     val bgTop: Color,
@@ -28,16 +32,21 @@ data class LiquidPalette(
 
 val LocalLiquidPalette = staticCompositionLocalOf {
     LiquidPalette(
-        bgTop = Color(0xFF060A16),
-        bgMid = Color(0xFF0C1530),
-        bgBottom = Color(0xFF090D1F),
-        glassSurface = Color(0x9E0E172E),
-        glassElevated = Color(0xB814203E),
+        bgTop = Color(0xFF050914),
+        bgMid = Color(0xFF0B142A),
+        bgBottom = Color(0xFF070C1B),
+        glassSurface = Color(0xA30B142A),
+        glassElevated = Color(0xCC121E3A),
         accent = Color(0xFF00E5FF),
-        liquidButton = Color(0xFF6C5CE7),
-        glowSecondary = Color(0xFF9D4EDD),
+        liquidButton = Color(0xFF6366F1),
+        glowSecondary = Color(0xFF00B8D4),
         glowIntensity = 0.85f
     )
+}
+
+private fun contrastOnColor(color: Color): Color {
+    val luminance = (0.299f * color.red) + (0.587f * color.green) + (0.114f * color.blue)
+    return if (luminance > 0.56f) Color(0xFF050B14) else Color.White
 }
 
 @Composable
@@ -45,21 +54,65 @@ fun MinxLiquidTheme(
     settings: StudioSettings,
     content: @Composable () -> Unit
 ) {
-    val preset = ThemeCatalog.presets.find { it.id == settings.themePresetId } ?: ThemeCatalog.presets.first()
-    val accent = Color(settings.accentColorHex)
-    val buttonColor = Color(settings.liquidButtonColorHex)
-    val secondaryGlow = Color(preset.glowSecondary)
+    val context = LocalContext.current
+    LaunchedEffect(context) {
+        StudioThemeState.ensureLoaded(context)
+    }
+
+    val animationSettings = StudioThemeState.animationSettings
+    val transitionDuration = animationSettings.uiTransitionSpeed.durationMillis
+    val preset = StudioThemeCatalog.findPreset(settings.themePresetId)
+
+    val targetBgTop = Color(preset.bgTop)
+    val targetBgMid = Color(preset.bgMid)
+    val targetBgBottom = Color(preset.bgBottom)
+    val targetAccent = Color(settings.accentColorHex)
+    val targetButtonColor = Color(settings.liquidButtonColorHex)
+    val targetSecondaryGlow = Color(preset.glowSecondary)
+
+    val bgTop by animateColorAsState(
+        targetValue = targetBgTop,
+        animationSpec = tween(durationMillis = transitionDuration),
+        label = "theme_bg_top"
+    )
+    val bgMid by animateColorAsState(
+        targetValue = targetBgMid,
+        animationSpec = tween(durationMillis = transitionDuration),
+        label = "theme_bg_mid"
+    )
+    val bgBottom by animateColorAsState(
+        targetValue = targetBgBottom,
+        animationSpec = tween(durationMillis = transitionDuration),
+        label = "theme_bg_bottom"
+    )
+    val accent by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(durationMillis = transitionDuration),
+        label = "theme_accent"
+    )
+    val buttonColor by animateColorAsState(
+        targetValue = targetButtonColor,
+        animationSpec = tween(durationMillis = transitionDuration),
+        label = "theme_button"
+    )
+    val secondaryGlow by animateColorAsState(
+        targetValue = targetSecondaryGlow,
+        animationSpec = tween(durationMillis = transitionDuration),
+        label = "theme_glow_secondary"
+    )
+
+    val effectiveGlow = settings.glowIntensity.coerceIn(0.2f, 1.0f)
 
     val palette = LiquidPalette(
-        bgTop = Color(preset.bgTop),
-        bgMid = Color(preset.bgMid),
-        bgBottom = Color(preset.bgBottom),
-        glassSurface = Color(preset.bgMid).copy(alpha = preset.surfaceAlpha),
-        glassElevated = Color(preset.bgMid).copy(alpha = (preset.surfaceAlpha + 0.16f).coerceAtMost(0.92f)),
+        bgTop = bgTop,
+        bgMid = bgMid,
+        bgBottom = bgBottom,
+        glassSurface = bgMid.copy(alpha = preset.surfaceAlpha),
+        glassElevated = bgMid.copy(alpha = (preset.surfaceAlpha + 0.18f).coerceAtMost(0.92f)),
         accent = accent,
         liquidButton = buttonColor,
         glowSecondary = secondaryGlow,
-        glowIntensity = settings.glowIntensity.coerceIn(0.2f, 1.0f)
+        glowIntensity = effectiveGlow
     )
 
     val colorScheme = darkColorScheme(
@@ -68,8 +121,8 @@ fun MinxLiquidTheme(
         tertiary = secondaryGlow,
         background = palette.bgTop,
         surface = palette.bgMid,
-        onPrimary = Color(0xFF04101A),
-        onSecondary = Color.White,
+        onPrimary = contrastOnColor(accent),
+        onSecondary = contrastOnColor(buttonColor),
         onBackground = palette.textPrimary,
         onSurface = palette.textPrimary,
         surfaceVariant = palette.glassElevated,
@@ -77,7 +130,10 @@ fun MinxLiquidTheme(
         error = palette.error
     )
 
-    CompositionLocalProvider(LocalLiquidPalette provides palette) {
+    CompositionLocalProvider(
+        LocalLiquidPalette provides palette,
+        LocalStudioAnimationSettings provides animationSettings
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             content = content
