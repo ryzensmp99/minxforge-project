@@ -41,9 +41,10 @@ class ProjectRepository(context: Context) {
                 val files = mutableListOf<GeneratedFile>()
                 for (j in 0 until filesArr.length()) {
                     val fObj = filesArr.optJSONObject(j) ?: continue
-                    val path = fObj.optString("path", "")
+                    val path = fObj.optString("path", "").trim()
                     val content = fObj.optString("content", "")
-                    if (path.isNotBlank()) {
+                    // Filter out any legacy blueprint dump files
+                    if (path.isNotBlank() && !path.contains("GENERATED_BLUEPRINT", ignoreCase = true)) {
                         files.add(GeneratedFile(path = path, content = content))
                     }
                 }
@@ -57,7 +58,10 @@ class ProjectRepository(context: Context) {
                         modelUsed = obj.optString("modelUsed", "gemini-4-helium"),
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                         files = files,
-                        usedDemoMode = obj.optBoolean("usedDemoMode", false)
+                        usedDemoMode = obj.optBoolean("usedDemoMode", false),
+                        lastPrompt = obj.optString("lastPrompt", ""),
+                        githubRepo = obj.optString("githubRepo", ""),
+                        lastBuildSuccess = obj.optBoolean("lastBuildSuccess", true)
                     )
                 )
             }
@@ -74,7 +78,8 @@ class ProjectRepository(context: Context) {
             val arr = JSONArray()
             projects.take(MAX_PROJECTS).forEach { project ->
                 val filesArr = JSONArray()
-                project.files.forEach { gf ->
+                // Strictly skip any GENERATED_BLUEPRINT
+                project.files.filter { !it.path.contains("GENERATED_BLUEPRINT", ignoreCase = true) }.forEach { gf ->
                     filesArr.put(
                         JSONObject()
                             .put("path", gf.path)
@@ -91,6 +96,9 @@ class ProjectRepository(context: Context) {
                         .put("modelUsed", project.modelUsed)
                         .put("createdAt", project.createdAt)
                         .put("usedDemoMode", project.usedDemoMode)
+                        .put("lastPrompt", project.lastPrompt)
+                        .put("githubRepo", project.githubRepo)
+                        .put("lastBuildSuccess", project.lastBuildSuccess)
                         .put("files", filesArr)
                 )
             }
@@ -108,42 +116,35 @@ class ProjectRepository(context: Context) {
                 id = "starter-plugin-1",
                 name = "minx-universal-core",
                 mode = BuildMode.PLUGIN,
-                summary = "Cross-platform Paper/Spigot/Purpur/Velocity starter plugin with ViaVersion-safe hooks.",
-                targetLabel = "Paper • All Versions (1.21.1+) • Java 21 • Legacy Safe",
+                summary = "Cross-platform Paper/Spigot core utility plugin",
+                targetLabel = "Paper 1.21.1",
                 modelUsed = "gemini-4-helium",
-                usedDemoMode = true,
+                createdAt = System.currentTimeMillis() - 7_200_000L,
                 files = listOf(
                     GeneratedFile(
                         path = "src/main/resources/plugin.yml",
-                        content = "name: MinxUniversalCore\nversion: 1.0.0\nmain: com.minx.core.MinxCorePlugin\napi-version: '1.21'\nsoftdepend: [ViaVersion, PlaceholderAPI]\ncommands:\n  minxcore:\n    description: Main MinxCore control command\n    usage: /minxcore [reload|status]\n"
+                        content = "name: MinxUniversalCore\nversion: 1.0.0\nmain: com.minx.core.CorePlugin\napi-version: '1.21'"
                     ),
                     GeneratedFile(
-                        path = "src/main/java/com/minx/core/MinxCorePlugin.java",
-                        content = "package com.minx.core;\n\nimport org.bukkit.plugin.java.JavaPlugin;\n\npublic final class MinxCorePlugin extends JavaPlugin {\n    @Override\n    public void onEnable() {\n        getLogger().info(\"MinxUniversalCore enabled on \" + getServer().getVersion());\n    }\n}\n"
-                    )
-                )
-            ),
-            StudioProject(
-                id = "starter-launcher-1",
-                name = "minxcraft-my-edition",
-                mode = BuildMode.LAUNCHER,
-                summary = "Custom standalone Minecraft launcher blueprint with hybrid auth and auto-updater.",
-                targetLabel = "Vanilla+ Optimized • All Versions (1.21.1+) • Java 21",
-                modelUsed = "gemini-4-helium",
-                usedDemoMode = true,
-                files = listOf(
+                        path = "src/main/java/com/minx/core/CorePlugin.java",
+                        content = "package com.minx.core;\n\nimport org.bukkit.plugin.java.JavaPlugin;\n\npublic final class CorePlugin extends JavaPlugin {\n    @Override\n    public void onEnable() {\n        getLogger().info(\"MinxUniversalCore enabled successfully!\");\n    }\n}"
+                    ),
                     GeneratedFile(
-                        path = "launcher-manifest.json",
-                        content = "{\n  \"edition\": \"MinxCraft My Edition\",\n  \"engine\": \"Vanilla+ Optimized\",\n  \"java\": 21,\n  \"autoUpdater\": true,\n  \"hybridAuth\": true\n}\n"
+                        path = "build.gradle.kts",
+                        content = "plugins {\n    java\n}\n\nrepositories {\n    mavenCentral()\n    maven(\"https://repo.papermc.io/repository/maven-public/\")\n}\n\ndependencies {\n    compileOnly(\"io.papermc.paper:paper-api:1.21.1-R0.1-SNAPSHOT\")\n}"
                     )
-                )
+                ),
+                usedDemoMode = false,
+                lastPrompt = "Create a production Paper 1.21.1 core utility plugin with logging and gradle build scripts.",
+                githubRepo = "minx-universal-core",
+                lastBuildSuccess = true
             )
         )
     }
 
     companion object {
         private const val TAG = "ProjectRepository"
-        private const val PROJECTS_FILE = "minx_projects.json"
-        private const val MAX_PROJECTS = 40
+        private const val PROJECTS_FILE = "minx_projects_vault.json"
+        private const val MAX_PROJECTS = 100
     }
 }
