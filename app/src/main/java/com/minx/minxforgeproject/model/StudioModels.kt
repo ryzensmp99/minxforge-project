@@ -96,6 +96,91 @@ enum class BuildMode(val label: String, val subtitle: String, val badge: String)
     LAUNCHER("My Edition", "Custom Standalone MC Launcher", "EDITION")
 }
 
+enum class StudioTab(val label: String) {
+    BUILD("Build"),
+    PROJECTS("Projects"),
+    CONSOLE("Console"),
+    LIVE("Console"),
+    SETTINGS("Settings");
+
+    val title: String get() = label
+}
+
+enum class LogLevel {
+    INFO,
+    SUCCESS,
+    WARN,
+    ERROR,
+    API,
+    BUILD,
+    GIT,
+    LLM,
+    MODEL,
+    FALLBACK
+}
+
+data class LiquidThemePreset(
+    val id: String = "cyber_neon",
+    val name: String = "Cyber Neon",
+    val accentColor: Long = 0xFF00E5FF,
+    val liquidButtonColor: Long = 0xFF7C4DFF,
+    val glowIntensity: Float = 0.85f,
+    val description: String = ""
+)
+
+data class GeneratedFile(
+    val path: String,
+    val content: String
+)
+
+data class ConsoleLogEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val timestamp: Long = System.currentTimeMillis(),
+    val level: LogLevel = LogLevel.INFO,
+    val message: String
+)
+
+data class StudioProject(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val mode: BuildMode,
+    val summary: String = "",
+    val targetLabel: String = "",
+    val modelUsed: String = GeminiModelCatalog.DEFAULT_MODEL_ID,
+    val createdAt: Long = System.currentTimeMillis(),
+    val files: List<GeneratedFile> = emptyList(),
+    val usedDemoMode: Boolean = false,
+    val lastPrompt: String = "",
+    val githubRepo: String = "",
+    val lastBuildSuccess: Boolean = true
+)
+
+data class StudioSettings(
+    val geminiApiKey: String = "",
+    val githubPat: String = "",
+    val githubUsername: String = "",
+    val smartFallbackEnabled: Boolean = true,
+    val defaultModelId: String = GeminiModelCatalog.DEFAULT_MODEL_ID,
+    val themePresetId: String = "cyber_neon",
+    val accentColorHex: Long = 0xFF00E5FF,
+    val liquidButtonColorHex: Long = 0xFF7C4DFF,
+    val glowIntensity: Float = 0.85f
+)
+
+data class BuildConfigState(
+    val mode: BuildMode = BuildMode.PLUGIN,
+    val userPrompt: String = "",
+    val projectName: String = "MinxProject",
+    val targetVersion: String = "1.21.4",
+    val subMode: String = ""
+)
+
+object BuildConfigBridge {
+    fun buildPrompt(state: BuildConfigState): String {
+        return "Build a ${state.mode.label} named ${state.projectName} targeting ${state.targetVersion}. Requirements: ${state.userPrompt}"
+    }
+}
+
 object BuildOptions {
     val pluginPlatforms = listOf(
         "Paper",
@@ -127,131 +212,11 @@ object BuildOptions {
         "1.21.5",
         "1.21.4",
         "1.21.3",
-        "1.21.2",
         "1.21.1",
-        "1.21",
-        "1.20.6",
         "1.20.4",
         "1.19.4",
-        "1.18.2",
         "1.16.5",
         "1.12.2",
         "1.8.8"
     )
-
-    val javaVersions = listOf(
-        "Java 21",
-        "Java 25",
-        "Java 27",
-        "Java 17"
-    )
-
-    fun mapMinecraftVersionToJava(mcVersion: String): String {
-        return when {
-            mcVersion.contains("26.1") || mcVersion.contains("26.2") || mcVersion.contains("26.3") -> "Java 25"
-            mcVersion.contains("above 26.3") || mcVersion.contains("Future") || mcVersion.contains("27") -> "Java 27"
-            mcVersion.startsWith("1.21") || mcVersion.contains("Universal") -> "Java 21"
-            mcVersion.startsWith("1.20") || mcVersion.startsWith("1.19") ||
-            mcVersion.startsWith("1.18") || mcVersion.startsWith("1.16") ||
-            mcVersion.startsWith("1.12") || mcVersion.startsWith("1.8") ||
-            mcVersion.contains("Legacy") -> "Java 17"
-            else -> "Java 21"
-        }
-    }
-
-    val appTargets = listOf(
-        "Android App",
-        "Mobile Game"
-    )
-
-    val scriptTypes = listOf(
-        "Custom Panel / Dashboard",
-        "Server Setup",
-        "Keepalive / Automation"
-    )
-
-    val launcherEngines = listOf(
-        "Vanilla+ Optimized",
-        "Fabric Modded Core",
-        "NeoForge Edition Pack",
-        "Multi-Version Standalone"
-    )
-
-    val launcherJvmPresets = listOf(
-        "Standard Dynamic JVM",
-        "GraalVM EE Optimized",
-        "Aikar Performance Flags",
-        "ZGC Ultra Low-Latency"
-    )
-}
-
-data class BuildConfigState(
-    val projectName: String = "MinxProject",
-    val prompt: String = "",
-    val mode: BuildMode = BuildMode.PLUGIN,
-    val targetPlatform: String = "Paper",
-    val minecraftVersion: String = "All Versions (Universal: 1.21+ & 26.x)",
-    val javaVersion: String = "Java 21",
-    val scriptType: String = "Custom Panel / Dashboard",
-    val launcherEngine: String = "Vanilla+ Optimized",
-    val autoCommitGitHub: Boolean = true,
-    val updateTargetProjectId: String? = null,
-    val updateTargetProjectName: String? = null
-)
-
-data class GeneratedFile(
-    val path: String,
-    val content: String
-)
-
-data class StudioProject(
-    val id: String = UUID.randomUUID().toString(),
-    val name: String,
-    val mode: BuildMode,
-    val summary: String,
-    val targetLabel: String,
-    val modelUsed: String,
-    val createdAt: Long = System.currentTimeMillis(),
-    val files: List<GeneratedFile> = emptyList(),
-    val usedDemoMode: Boolean = false,
-    val lastPrompt: String = "",
-    val githubRepo: String = "",
-    val lastBuildSuccess: Boolean = true
-)
-
-data class StudioSettings(
-    val geminiApiKey: String = "",
-    val githubPat: String = "",
-    val githubUsername: String = "",
-    val smartFallbackEnabled: Boolean = true,
-    val defaultModelId: String = GeminiModelCatalog.DEFAULT_MODEL_ID,
-    val themePresetId: String = "cyberpunk_liquid",
-    val accentColorHex: Long = 0xFF00E5FFL,
-    val liquidButtonColorHex: Long = 0xFF7C4DFFL,
-    val glowIntensity: Float = 0.85f
-)
-
-enum class LogLevel(val label: String, val color: Long) {
-    INFO("INFO", 0xFF81D4FA),
-    SUCCESS("OK", 0xFF00E676),
-    WARN("WARN", 0xFFFFB74D),
-    ERROR("ERR", 0xFFFF5252),
-    API("API", 0xFFB388FF),
-    LLM("AI", 0xFF00E5FF),
-    GIT("GIT", 0xFFE040FB),
-    BUILD("BUILD", 0xFF76FF03)
-}
-
-data class ConsoleLogEntry(
-    val id: String = UUID.randomUUID().toString(),
-    val timestamp: String,
-    val level: LogLevel,
-    val message: String
-)
-
-enum class StudioTab(val label: String) {
-    BUILD("Build"),
-    CONSOLE("Live Console"),
-    PROJECTS("Projects"),
-    SETTINGS("Settings")
 }
