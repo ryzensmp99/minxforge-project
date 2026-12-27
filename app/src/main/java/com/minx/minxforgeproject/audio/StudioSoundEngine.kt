@@ -24,7 +24,7 @@ object StudioSoundEngine {
     private const val PREFS_NAME = "minx_studio_sound_prefs"
     private const val KEY_SOUND_ENABLED = "sound_effects_enabled"
     private const val SAMPLE_RATE = 44100
-    private const val CLICK_DEBOUNCE_MS = 45L
+    private const val CLICK_DEBOUNCE_MS = 40L
     private const val CHIME_DEBOUNCE_MS = 320L
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -70,17 +70,27 @@ object StudioSoundEngine {
                 loaded = true
             }
         }
+        // Pre-synthesize PCM buffers silently on IO thread so the first tap has zero delay
+        ioScope.launch {
+            try {
+                clickPcm.size
+                startupChimePcm.size
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun setSoundEnabled(context: Context, enabled: Boolean) {
         ensureLoaded(context)
         soundEffectsEnabled = enabled
-        try {
-            val sp = prefs ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs = sp
-            sp.edit().putBoolean(KEY_SOUND_ENABLED, enabled).apply()
-        } catch (e: Throwable) {
-            Log.w(TAG, "Failed to persist sound preference", e)
+        ioScope.launch {
+            try {
+                val sp = prefs ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs = sp
+                sp.edit().putBoolean(KEY_SOUND_ENABLED, enabled).apply()
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed to persist sound preference", e)
+            }
         }
         if (enabled) {
             playToggle(context, enabled = true)
@@ -138,58 +148,103 @@ object StudioSoundEngine {
 
     private fun playAsync(kind: SoundKind) {
         ioScope.launch {
-            synchronized(trackLock) {
-                try {
-                    if (!soundEffectsEnabled) return@launch
-                    val track = getOrCreateTrack(kind) ?: return@launch
-                    if (track.state != AudioTrack.STATE_INITIALIZED) {
-                        resetTrack(kind)
-                        return@launch
+            try {
+                if (!soundEffectsEnabled) return@launch
+                synchronized(trackLock) {
+                    val track = getOrCreateTrack(kind) ?: return@synchronized
+                    try {
+                        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                            track.stop()
+                        }
+                        track.reloadStaticData()
+                        track.setPlaybackHeadPosition(0)
+                        track.play()
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Recreating track after playback issue: ${kind.name}", e)
+                        safeReleaseTrack(track)
+                        setTrack(kind, null)
+                        val rebuilt = getOrCreateTrack(kind) ?: return@synchronized
+                        try {
+                            rebuilt.reloadStaticData()
+                            rebuilt.setPlaybackHeadPosition(0)
+                            rebuilt.play()
+                        } catch (_: Throwable) {
+                        }
                     }
-                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                        track.stop()
-                    }
-                    track.reloadStaticData()
-                    track.setPlaybackHeadPosition(0)
-                    track.play()
-                } catch (e: Throwable) {
-                    Log.w(TAG, "Playback failed for $kind", e)
-                    resetTrack(kind)
                 }
+            } catch (e: Throwable) {
+                Log.w(TAG, "Non-fatal audio playback error for ${kind.name}", e)
             }
         }
     }
 
     private fun getOrCreateTrack(kind: SoundKind): AudioTrack? {
-        return when (kind) {
-            SoundKind.STARTUP_CHIME -> startupChimeTrack ?: buildStaticTrack(startupChimePcm).also { startupChimeTrack = it }
-            SoundKind.CLICK -> clickTrack ?: buildStaticTrack(clickPcm).also { clickTrack = it }
-            SoundKind.TOGGLE_ON -> toggleOnTrack ?: buildStaticTrack(toggleOnPcm).also { toggleOnTrack = it }
-            SoundKind.TOGGLE_OFF -> toggleOffTrack ?: buildStaticTrack(toggleOffPcm).also { toggleOffTrack = it }
+        val existing = when (kind) {
+            SoundKind.STARTUP_CHIME -> startupChimeTrack
+            SoundKind.CLICK -> clickTrack
+            SoundKind.TOGGLE_ON -> toggleOnTrack
+            SoundKind.TOGGLE_OFF -> toggleOffTrack
+        }
+        if (existing != null && existing.state == AudioTrack.STATE_INITIALIZED) {
+            return existing
+        }
+
+        val pcm = when (kind) {
+            SoundKind.STARTUP_CHIME -> startupChimePcm
+            SoundKind.CLICK -> clickPcm
+            SoundKind.TOGGLE_ON -> toggleOnPcm
+            SoundKind.TOGGLE_OFF -> toggleOffPcm
+        }
+        val contentType = if (kind == SoundKind.STARTUP_CHIME) {
+            AudioAttributes.CONTENT_TYPE_MUSIC
+        } else {
+            AudioAttributes.CONTENT_TYPE_SONIFICATION
+        }
+        val track = buildStaticTrack(pcm, contentType) ?: return null
+        setTrack(kind, track)
+        return track
+    }
+
+    private fun setTrack(kind: SoundKind, track: AudioTrack?) {
+        when (kind) {
+            SoundKind.STARTUP_CHIME -> startupChimeTrack = track
+            SoundKind.CLICK -> clickTrack = track
+            SoundKind.TOGGLE_ON -> toggleOnTrack = track
+            SoundKind.TOGGLE_OFF -> toggleOffTrack = track
         }
     }
 
-    private fun resetTrack(kind: SoundKind) {
-        try {
-            when (kind) {
-                SoundKind.STARTUP_CHIME -> {
-                    safeReleaseTrack(startupChimeTrack)
-                    startupChimeTrack = null
-                }
-                SoundKind.CLICK -> {
-                    safeReleaseTrack(clickTrack)
-                    clickTrack = null
-                }
-                SoundKind.TOGGLE_ON -> {
-                    safeReleaseTrack(toggleOnTrack)
-                    toggleOnTrack = null
-                }
-                SoundKind.TOGGLE_OFF -> {
-                    safeReleaseTrack(toggleOffTrack)
-                    toggleOffTrack = null
-                }
+    private fun buildStaticTrack(pcm: ShortArray, contentType: Int): AudioTrack? {
+        return try {
+            val bufferBytes = pcm.size * 2
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setContentType(contentType)
+                .build()
+            val format = AudioFormat.Builder()
+                .setSampleRate(SAMPLE_RATE)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(attributes)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferBytes)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                safeReleaseTrack(track)
+                return null
             }
-        } catch (_: Throwable) {
+            val written = track.write(pcm, 0, pcm.size)
+            if (written < 0) {
+                safeReleaseTrack(track)
+                return null
+            }
+            track
+        } catch (e: Throwable) {
+            Log.w(TAG, "Unable to construct AudioTrack", e)
+            null
         }
     }
 
@@ -207,152 +262,144 @@ object StudioSoundEngine {
         }
     }
 
-    private fun buildStaticTrack(pcm: ShortArray): AudioTrack? {
-        return try {
-            val byteLength = pcm.size * 2
-            val minBuf = AudioTrack.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            val bufferBytes = if (minBuf > 0) maxOf(byteLength, minBuf) else byteLength
-            val attributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val format = AudioFormat.Builder()
-                .setSampleRate(SAMPLE_RATE)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .build()
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(attributes)
-                .setAudioFormat(format)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .setBufferSizeInBytes(bufferBytes)
-                .build()
-            val written = track.write(pcm, 0, pcm.size)
-            if (written <= 0 || track.state != AudioTrack.STATE_INITIALIZED) {
-                safeReleaseTrack(track)
-                null
-            } else {
-                track
-            }
-        } catch (e: Throwable) {
-            Log.w(TAG, "Failed to build static AudioTrack", e)
-            null
-        }
-    }
-
     private fun triangleWave(phase: Double): Double {
         return (2.0 / PI) * asin(sin(phase))
     }
 
+    /**
+     * Soft, futuristic glass harmonic chime:
+     * Rising sine + triangle arpeggiated chord (C5 -> E5 -> G5 -> B5 -> C6)
+     * with ethereal shimmer overtones and smooth fade-out envelope.
+     */
     private fun synthesizeStartupChime(): ShortArray {
-        val durationSec = 0.98
+        val durationSec = 1.05
         val totalSamples = (SAMPLE_RATE * durationSec).toInt()
-        val out = ShortArray(totalSamples)
+        val buffer = ShortArray(totalSamples)
 
-        val notes = listOf(
-            ChimeNote(freq = 523.25, startSec = 0.00, decay = 3.6, gain = 0.34), // C5
-            ChimeNote(freq = 659.25, startSec = 0.065, decay = 3.8, gain = 0.30), // E5
-            ChimeNote(freq = 783.99, startSec = 0.13, decay = 4.0, gain = 0.28), // G5
-            ChimeNote(freq = 987.77, startSec = 0.20, decay = 4.3, gain = 0.24), // B5
-            ChimeNote(freq = 1174.66, startSec = 0.27, decay = 4.6, gain = 0.20) // D6
+        data class HarmonicVoice(
+            val startSec: Double,
+            val freqHz: Double,
+            val amp: Double,
+            val decayRate: Double,
+            val triangleMix: Double
         )
+
+        val voices = listOf(
+            HarmonicVoice(0.00, 523.25, 0.34, 3.0, 0.16),  // C5
+            HarmonicVoice(0.08, 659.25, 0.28, 3.2, 0.14),  // E5
+            HarmonicVoice(0.16, 783.99, 0.25, 3.3, 0.12),  // G5
+            HarmonicVoice(0.25, 987.77, 0.18, 3.6, 0.10),  // B5
+            HarmonicVoice(0.32, 1046.50, 0.24, 2.7, 0.10), // C6
+            HarmonicVoice(0.32, 1567.98, 0.08, 4.6, 0.00), // G6 crystal overtone
+            HarmonicVoice(0.40, 2093.00, 0.05, 5.8, 0.00)  // C7 delicate glass sparkle
+        )
+
+        val fadeOutStart = totalSamples - (SAMPLE_RATE * 0.14).toInt()
 
         for (i in 0 until totalSamples) {
             val t = i.toDouble() / SAMPLE_RATE
             var sample = 0.0
-            for (note in notes) {
-                val dt = t - note.startSec
-                if (dt >= 0.0) {
-                    val attack = (dt / 0.016).coerceIn(0.0, 1.0)
-                    val envelope = attack * exp(-dt * note.decay)
-                    val phase = 2.0 * PI * note.freq * dt
-                    val sine = sin(phase)
-                    val tri = triangleWave(phase)
-                    val shimmer = sin(phase * 2.0) * exp(-dt * 7.5)
-                    val blended = (0.72 * sine) + (0.18 * tri) + (0.10 * shimmer)
-                    sample += blended * envelope * note.gain
-                }
+
+            for (voice in voices) {
+                val localT = t - voice.startSec
+                if (localT < 0.0) continue
+
+                val attack = (localT / 0.012).coerceIn(0.0, 1.0)
+                val smoothAttack = attack * attack * (3.0 - 2.0 * attack)
+                val env = smoothAttack * exp(-voice.decayRate * localT)
+                val phase = 2.0 * PI * voice.freqHz * localT
+                val sine = sin(phase)
+                val tri = if (voice.triangleMix > 0.0) triangleWave(phase) else 0.0
+                val wave = sine * (1.0 - voice.triangleMix) + tri * voice.triangleMix
+                sample += wave * voice.amp * env
             }
 
-            val tailFade = if (t > durationSec - 0.12) {
-                ((durationSec - t) / 0.12).coerceIn(0.0, 1.0)
-            } else {
-                1.0
+            // Subtle final tail fade to guarantee zero end-click
+            if (i >= fadeOutStart) {
+                val rem = (totalSamples - 1 - i).toDouble() / (totalSamples - fadeOutStart).coerceAtLeast(1)
+                sample *= rem * rem
             }
-            val limited = tanh(sample * 0.92 * tailFade)
-            out[i] = (limited * Short.MAX_VALUE * 0.72).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+
+            val softLimited = tanh(sample * 0.90) * 0.60
+            buffer[i] = (softLimited * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
-        return out
+        return buffer
     }
 
+    /**
+     * Crisp, subtle, premium "glass tap" click SFX:
+     * Short high-frequency damped ping with delicate crystalline harmonic.
+     */
     private fun synthesizeGlassClick(): ShortArray {
-        val durationSec = 0.055
+        val durationSec = 0.048
         val totalSamples = (SAMPLE_RATE * durationSec).toInt()
-        val out = ShortArray(totalSamples)
+        val buffer = ShortArray(totalSamples)
+
+        var phasePrimary = 0.0
+        var phaseOvertone = 0.0
+        val fadeOutSamples = (SAMPLE_RATE * 0.005).toInt()
 
         for (i in 0 until totalSamples) {
             val t = i.toDouble() / SAMPLE_RATE
-            val attack = (t / 0.0018).coerceIn(0.0, 1.0)
-            val envFast = attack * exp(-t * 92.0)
-            val envOvertone = attack * exp(-t * 145.0)
+            val progress = t / durationSec
 
-            val fundamental = sin(2.0 * PI * 1980.0 * t) * envFast
-            val crystal = sin(2.0 * PI * 3240.0 * t) * envOvertone * 0.30
-            val body = triangleWave(2.0 * PI * 990.0 * t) * exp(-t * 115.0) * 0.16
+            // Gentle downward pitch glide mimics real crystal glass contact
+            val freqPrimary = 2120.0 - (300.0 * progress * progress)
+            val freqOvertone = 3920.0 - (480.0 * progress)
 
-            val tailFade = if (t > durationSec - 0.008) {
-                ((durationSec - t) / 0.008).coerceIn(0.0, 1.0)
-            } else {
-                1.0
+            phasePrimary += 2.0 * PI * freqPrimary / SAMPLE_RATE
+            phaseOvertone += 2.0 * PI * freqOvertone / SAMPLE_RATE
+
+            val attack = (t / 0.0014).coerceIn(0.0, 1.0)
+            val envPrimary = attack * exp(-85.0 * t)
+            val envOvertone = attack * exp(-145.0 * t)
+
+            var sample = (sin(phasePrimary) * 0.72 * envPrimary) +
+                (sin(phaseOvertone) * 0.28 * envOvertone)
+
+            if (i >= totalSamples - fadeOutSamples) {
+                val rem = (totalSamples - 1 - i).toDouble() / fadeOutSamples.coerceAtLeast(1)
+                sample *= rem
             }
-            val sample = tanh((fundamental + crystal + body) * 0.42 * tailFade)
-            out[i] = (sample * Short.MAX_VALUE * 0.78).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+
+            val scaled = tanh(sample * 1.1) * 0.24
+            buffer[i] = (scaled * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
-        return out
+        return buffer
     }
 
+    /**
+     * Subtle upward/downward glass ping pair for switches & toggles.
+     */
     private fun synthesizeGlassToggle(enabled: Boolean): ShortArray {
-        val durationSec = 0.09
+        val durationSec = 0.068
         val totalSamples = (SAMPLE_RATE * durationSec).toInt()
-        val out = ShortArray(totalSamples)
+        val buffer = ShortArray(totalSamples)
 
-        val f1 = if (enabled) 1420.0 else 1640.0
-        val f2 = if (enabled) 2160.0 else 1120.0
+        val f1 = if (enabled) 1360.0 else 1880.0
+        val f2 = if (enabled) 2040.0 else 1240.0
+        val secondStart = 0.022
+        val fadeOutSamples = (SAMPLE_RATE * 0.006).toInt()
 
         for (i in 0 until totalSamples) {
             val t = i.toDouble() / SAMPLE_RATE
-            val a1 = (t / 0.0022).coerceIn(0.0, 1.0)
-            val p1 = sin(2.0 * PI * f1 * t) * a1 * exp(-t * 58.0) * 0.55
+            val attack1 = (t / 0.0018).coerceIn(0.0, 1.0)
+            var sample = sin(2.0 * PI * f1 * t) * 0.58 * attack1 * exp(-72.0 * t)
 
-            val dt2 = t - 0.022
-            val p2 = if (dt2 >= 0.0) {
-                val a2 = (dt2 / 0.0022).coerceIn(0.0, 1.0)
-                val core = sin(2.0 * PI * f2 * dt2)
-                val sparkle = sin(2.0 * PI * (f2 * 1.5) * dt2) * 0.22
-                (core + sparkle) * a2 * exp(-dt2 * 52.0) * 0.52
-            } else {
-                0.0
+            val t2 = t - secondStart
+            if (t2 >= 0.0) {
+                val attack2 = (t2 / 0.0018).coerceIn(0.0, 1.0)
+                sample += sin(2.0 * PI * f2 * t2) * 0.65 * attack2 * exp(-64.0 * t2)
             }
 
-            val tailFade = if (t > durationSec - 0.01) {
-                ((durationSec - t) / 0.01).coerceIn(0.0, 1.0)
-            } else {
-                1.0
+            if (i >= totalSamples - fadeOutSamples) {
+                val rem = (totalSamples - 1 - i).toDouble() / fadeOutSamples.coerceAtLeast(1)
+                sample *= rem
             }
-            val sample = tanh((p1 + p2) * 0.45 * tailFade)
-            out[i] = (sample * Short.MAX_VALUE * 0.76).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+
+            val scaled = tanh(sample) * 0.23
+            buffer[i] = (scaled * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
-        return out
+        return buffer
     }
-
-    private data class ChimeNote(
-        val freq: Double,
-        val startSec: Double,
-        val decay: Double,
-        val gain: Double
-    )
 }
