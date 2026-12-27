@@ -1,6 +1,7 @@
 package com.minx.minxforgeproject.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -22,11 +23,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Memory
@@ -37,7 +41,9 @@ import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -45,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -73,10 +80,12 @@ fun BuildScreen(
     isBuilding: Boolean,
     onUpdateConfig: ((BuildConfigState) -> BuildConfigState) -> Unit,
     onUpdateSettings: ((StudioSettings) -> StudioSettings) -> Unit,
+    onExitUpdateMode: () -> Unit,
     onBuildClick: () -> Unit
 ) {
     val palette = LocalLiquidPalette.current
     val scrollState = rememberScrollState()
+    val isUpdateMode = !buildConfig.updateTargetProjectId.isNullOrBlank()
 
     Column(
         modifier = Modifier
@@ -85,6 +94,73 @@ fun BuildScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Sticky Top Update Mode Banner
+        AnimatedVisibility(visible = isUpdateMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFF2E1065).copy(alpha = 0.85f),
+                                Color(0xFF1E1B4B).copy(alpha = 0.85f)
+                            )
+                        )
+                    )
+                    .border(1.dp, palette.accent, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Updating: ${buildConfig.updateTargetProjectName ?: buildConfig.projectName}",
+                                color = palette.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${buildConfig.existingFilesForUpdate.size} base files loaded in memory",
+                                color = palette.textSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.error.copy(alpha = 0.15f))
+                            .border(1.dp, palette.error.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                            .clickable { onExitUpdateMode() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Cancel Update",
+                            color = palette.error,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Screen Title Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -92,540 +168,221 @@ fun BuildScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "MinxForge Build Studio",
+                    text = if (isUpdateMode) "MinxForge Update Studio" else "MinxForge Build Studio",
                     color = palette.textPrimary,
                     fontSize = 21.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Dynamic synthesis with Smart Auto-Fallback",
+                    text = if (isUpdateMode) "Incremental workspace update mode" else "Dynamic synthesis & multi-file generation",
                     color = palette.textSecondary,
                     fontSize = 12.sp
                 )
             }
             StatusPill(
-                text = if (settings.smartFallbackEnabled) "FALLBACK ON" else "LOCKED",
-                color = if (settings.smartFallbackEnabled) palette.success else palette.warning
+                text = activeModelId,
+                color = palette.accent
             )
         }
 
+        // Build Mode Tabs
         GlassCard {
             GlassSectionHeader(
-                title = "Gemini Engine & Smart Fallback",
-                subtitle = "Auto-switches on 429 / 503 / timeout errors",
-                icon = Icons.Default.Memory
+                title = "Workspace Mode",
+                subtitle = "Choose target framework or standalone environment",
+                icon = Icons.Default.Layers
             )
             Spacer(modifier = Modifier.height(10.dp))
-            GlassDropdownSelector(
-                label = "Active Default Model (Priority Order)",
-                selectedValue = settings.defaultModelId,
-                options = GeminiModelCatalog.priorityList.map { it.id },
-                badgeProvider = { id ->
-                    val spec = GeminiModelCatalog.findSpec(id)
-                    "#${spec.priority} • ${spec.tag}"
-                },
-                onOptionSelected = { newId ->
-                    onUpdateSettings { it.copy(defaultModelId = newId) }
-                }
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            GlassToggleRow(
-                title = "Smart Auto-Fallback",
-                subtitle = "Exact chain: helium -> 3.8-flash -> hydrogen -> 3.5-flash-lite -> neon -> 3.1-pro-preview",
-                checked = settings.smartFallbackEnabled,
-                onCheckedChange = { enabled ->
-                    onUpdateSettings { it.copy(smartFallbackEnabled = enabled) }
-                }
-            )
-            Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                GeminiModelCatalog.orderedFrom(settings.defaultModelId).take(6).forEachIndexed { idx, spec ->
-                    val isActive = spec.id == activeModelId
-                    StatusPill(
-                        text = "${idx + 1}. ${spec.id}",
-                        color = if (isActive) palette.accent else palette.textSecondary
-                    )
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "Build Mode",
-                color = palette.textPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 BuildMode.entries.forEach { mode ->
-                    ModeSelectorCard(
-                        mode = mode,
+                    LiquidSelectableChip(
                         selected = buildConfig.mode == mode,
-                        onClick = { onUpdateConfig { it.copy(mode = mode) } }
+                        label = mode.label,
+                        onClick = {
+                            onUpdateConfig { it.copy(mode = mode) }
+                        }
                     )
                 }
             }
         }
 
-        AnimatedContent(
-            targetState = buildConfig.mode,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "mode_sub_options"
-        ) { mode ->
-            when (mode) {
-                BuildMode.PLUGIN -> PluginModeCard(buildConfig, onUpdateConfig)
-                BuildMode.MOD -> ModModeCard(buildConfig, onUpdateConfig)
-                BuildMode.APP -> AppModeCard(buildConfig, onUpdateConfig)
-                BuildMode.SCRIPT -> ScriptModeCard(buildConfig, onUpdateConfig)
-                BuildMode.LAUNCHER -> LauncherModeCard(buildConfig, onUpdateConfig)
-            }
-        }
-
+        // Target Configuration
         GlassCard {
             GlassSectionHeader(
-                title = "Project Blueprint",
-                subtitle = "Name and feature requirements sent to Gemini",
-                icon = Icons.Default.AutoAwesome
+                title = "Target Engine & Version",
+                subtitle = buildConfig.mode.subtitle,
+                icon = Icons.Default.Tune
             )
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = buildConfig.projectName,
-                onValueChange = { value -> onUpdateConfig { it.copy(projectName = value) } },
-                label = { Text("Project Name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = liquidTextFieldColors(palette)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = buildConfig.prompt,
-                onValueChange = { value -> onUpdateConfig { it.copy(prompt = value) } },
-                label = { Text("Describe features, commands, UI, or logic...") },
-                minLines = 4,
-                maxLines = 7,
-                modifier = Modifier.fillMaxWidth(),
-                colors = liquidTextFieldColors(palette)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = "Quick Ideas",
-                color = palette.textSecondary,
-                fontSize = 11.sp
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                quickPromptsFor(buildConfig.mode).forEach { idea ->
-                    LiquidSelectableChip(
-                        label = idea.first,
-                        selected = false,
-                        onClick = { onUpdateConfig { it.copy(prompt = idea.second) } }
+            Spacer(modifier = Modifier.height(12.dp))
+
+            when (buildConfig.mode) {
+                BuildMode.PLUGIN -> {
+                    GlassDropdownSelector(
+                        label = "Server Platform",
+                        options = BuildOptions.pluginPlatforms,
+                        selected = buildConfig.targetPlatform,
+                        onSelect = { p -> onUpdateConfig { it.copy(targetPlatform = p) } }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    GlassDropdownSelector(
+                        label = "Target Minecraft Version",
+                        options = BuildOptions.minecraftVersions,
+                        selected = buildConfig.targetVersion,
+                        onSelect = { v -> onUpdateConfig { it.copy(targetVersion = v) } }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    GlassDropdownSelector(
+                        label = "Java Runtime Toolchain",
+                        options = BuildOptions.javaVersions,
+                        selected = buildConfig.javaVersion,
+                        onSelect = { j -> onUpdateConfig { it.copy(javaVersion = j) } }
+                    )
+                }
+                BuildMode.MOD -> {
+                    GlassDropdownSelector(
+                        label = "Mod Loader",
+                        options = BuildOptions.modLoaders,
+                        selected = buildConfig.targetPlatform,
+                        onSelect = { p -> onUpdateConfig { it.copy(targetPlatform = p) } }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    GlassDropdownSelector(
+                        label = "Target Minecraft Version",
+                        options = BuildOptions.minecraftVersions,
+                        selected = buildConfig.targetVersion,
+                        onSelect = { v -> onUpdateConfig { it.copy(targetVersion = v) } }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    GlassDropdownSelector(
+                        label = "Java Runtime Toolchain",
+                        options = BuildOptions.javaVersions,
+                        selected = buildConfig.javaVersion,
+                        onSelect = { j -> onUpdateConfig { it.copy(javaVersion = j) } }
+                    )
+                }
+                BuildMode.APP -> {
+                    GlassDropdownSelector(
+                        label = "Application Target",
+                        options = BuildOptions.appTargets,
+                        selected = buildConfig.targetPlatform,
+                        onSelect = { p -> onUpdateConfig { it.copy(targetPlatform = p) } }
+                    )
+                }
+                BuildMode.SCRIPT -> {
+                    GlassDropdownSelector(
+                        label = "Script Type",
+                        options = BuildOptions.scriptTypes,
+                        selected = buildConfig.targetPlatform,
+                        onSelect = { p -> onUpdateConfig { it.copy(targetPlatform = p) } }
+                    )
+                }
+                BuildMode.LAUNCHER -> {
+                    GlassDropdownSelector(
+                        label = "Launcher Base Engine",
+                        options = BuildOptions.launcherEngines,
+                        selected = buildConfig.targetPlatform,
+                        onSelect = { p -> onUpdateConfig { it.copy(targetPlatform = p) } }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    GlassDropdownSelector(
+                        label = "JVM Garbage Collector Preset",
+                        options = BuildOptions.launcherJvmPresets,
+                        selected = buildConfig.javaVersion,
+                        onSelect = { j -> onUpdateConfig { it.copy(javaVersion = j) } }
                     )
                 }
             }
         }
 
+        // Project Details & Prompt
+        GlassCard {
+            GlassSectionHeader(
+                title = "Project Identity & Instructions",
+                subtitle = "Name, repository, and custom AI prompt specifications",
+                icon = Icons.Default.Code
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = buildConfig.projectName,
+                onValueChange = { n -> onUpdateConfig { it.copy(projectName = n) } },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Project Name") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = palette.glassElevated,
+                    unfocusedContainerColor = palette.glassSurface,
+                    focusedBorderColor = palette.accent,
+                    unfocusedBorderColor = palette.accent.copy(alpha = 0.25f),
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary
+                )
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = buildConfig.githubRepoName,
+                onValueChange = { r -> onUpdateConfig { it.copy(githubRepoName = r) } },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("GitHub Repo (optional)") },
+                placeholder = { Text(buildConfig.projectName.lowercase().replace(" ", "-")) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = palette.glassElevated,
+                    unfocusedContainerColor = palette.glassSurface,
+                    focusedBorderColor = palette.accent,
+                    unfocusedBorderColor = palette.accent.copy(alpha = 0.25f),
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary
+                )
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = buildConfig.prompt,
+                onValueChange = { p -> onUpdateConfig { it.copy(prompt = p) } },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(120.dp),
+                label = { Text(if (isUpdateMode) "Update Instructions (What to modify/add)" else "AI Build Prompt (Features, commands, logic)") },
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = palette.glassElevated,
+                    unfocusedContainerColor = palette.glassSurface,
+                    focusedBorderColor = palette.accent,
+                    unfocusedBorderColor = palette.accent.copy(alpha = 0.25f),
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary
+                )
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            GlassToggleRow(
+                title = "Auto GitHub Commit",
+                subtitle = "Commit real workspace files immediately after build",
+                checked = buildConfig.pushToGithubOnSuccess,
+                onCheckedChange = { ch -> onUpdateConfig { it.copy(pushToGithubOnSuccess = ch) } }
+            )
+        }
+
+        // Primary Action Button
         LiquidActionButton(
-            text = if (isBuilding) "Building with Gemini..." else "Generate & Build ${buildConfig.mode.label}",
-            icon = Icons.Default.PlayArrow,
+            text = if (isBuilding) "Synthesizing Workspace..." else if (isUpdateMode) "✓ Update Project" else "⚡ Build Full Project",
+            icon = if (isBuilding) Icons.Default.AutoAwesome else Icons.Default.RocketLaunch,
             enabled = !isBuilding,
             onClick = onBuildClick
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(16.dp))
     }
-}
-
-@Composable
-private fun ModeSelectorCard(
-    mode: BuildMode,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val palette = LocalLiquidPalette.current
-    val shape = RoundedCornerShape(16.dp)
-    val icon: ImageVector = when (mode) {
-        BuildMode.PLUGIN -> Icons.Default.Extension
-        BuildMode.MOD -> Icons.Default.Layers
-        BuildMode.APP -> Icons.Default.Smartphone
-        BuildMode.SCRIPT -> Icons.Default.Terminal
-        BuildMode.LAUNCHER -> Icons.Default.RocketLaunch
-    }
-
-    Column(
-        modifier = Modifier
-            .width(132.dp)
-            .clip(shape)
-            .background(
-                if (selected) palette.accent.copy(alpha = 0.20f) else palette.glassSurface.copy(alpha = 0.72f)
-            )
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) palette.accent else Color.White.copy(alpha = 0.14f),
-                shape = shape
-            )
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) palette.accent else palette.textSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = mode.badge,
-                color = if (selected) palette.accent else palette.textSecondary,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        Text(
-            text = mode.label,
-            color = palette.textPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = mode.subtitle,
-            color = palette.textSecondary,
-            fontSize = 10.sp,
-            maxLines = 2
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PluginModeCard(
-    cfg: BuildConfigState,
-    onUpdate: ((BuildConfigState) -> BuildConfigState) -> Unit
-) {
-    GlassCard {
-        GlassSectionHeader(
-            title = "Plugin Mode Options",
-            subtitle = "Platform, MC version up to 26.3, Java & legacy compat",
-            icon = Icons.Default.Extension
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        GlassDropdownSelector(
-            label = "Platform",
-            selectedValue = cfg.pluginPlatform,
-            options = BuildOptions.pluginPlatforms,
-            onOptionSelected = { v -> onUpdate { it.copy(pluginPlatform = v) } }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        GlassDropdownSelector(
-            label = "Minecraft Version",
-            selectedValue = cfg.pluginVersion,
-            options = BuildOptions.minecraftVersions,
-            onOptionSelected = { v -> onUpdate { it.copy(pluginVersion = v) } }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = "Java Version",
-            color = LocalLiquidPalette.current.textSecondary,
-            fontSize = 11.sp
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            BuildOptions.javaVersions.forEach { jv ->
-                LiquidSelectableChip(
-                    label = jv,
-                    selected = cfg.pluginJavaVersion == jv,
-                    onClick = { onUpdate { it.copy(pluginJavaVersion = jv) } }
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        GlassToggleRow(
-            title = "Old Version Support (Legacy / ViaVersion-friendly)",
-            subtitle = "Avoids breaking 1.21+ API assumptions and adds softdepend hooks",
-            checked = cfg.legacyViaVersionSupport,
-            onCheckedChange = { checked -> onUpdate { it.copy(legacyViaVersionSupport = checked) } }
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ModModeCard(
-    cfg: BuildConfigState,
-    onUpdate: ((BuildConfigState) -> BuildConfigState) -> Unit
-) {
-    GlassCard {
-        GlassSectionHeader(
-            title = "Mod Mode Options",
-            subtitle = "Loader, MC version up to 26.3, and Java target",
-            icon = Icons.Default.Layers
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = "Mod Loader",
-            color = LocalLiquidPalette.current.textSecondary,
-            fontSize = 11.sp
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            BuildOptions.modLoaders.forEach { loader ->
-                LiquidSelectableChip(
-                    label = loader,
-                    selected = cfg.modLoader == loader,
-                    onClick = { onUpdate { it.copy(modLoader = loader) } }
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        GlassDropdownSelector(
-            label = "Minecraft Version",
-            selectedValue = cfg.modVersion,
-            options = BuildOptions.minecraftVersions,
-            onOptionSelected = { v -> onUpdate { it.copy(modVersion = v) } }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = "Java Version",
-            color = LocalLiquidPalette.current.textSecondary,
-            fontSize = 11.sp
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            BuildOptions.javaVersions.forEach { jv ->
-                LiquidSelectableChip(
-                    label = jv,
-                    selected = cfg.modJavaVersion == jv,
-                    onClick = { onUpdate { it.copy(modJavaVersion = jv) } }
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AppModeCard(
-    cfg: BuildConfigState,
-    onUpdate: ((BuildConfigState) -> BuildConfigState) -> Unit
-) {
-    GlassCard {
-        GlassSectionHeader(
-            title = "App Mode Options",
-            subtitle = "Choose Android App or Mobile Game target",
-            icon = if (cfg.appTarget == "Mobile Game") Icons.Default.SportsEsports else Icons.Default.Smartphone
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            BuildOptions.appTargets.forEach { target ->
-                LiquidSelectableChip(
-                    label = target,
-                    selected = cfg.appTarget == target,
-                    onClick = { onUpdate { it.copy(appTarget = target) } }
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        GlassToggleRow(
-            title = "Liquid Glassmorphic UI",
-            subtitle = "Material 3 dark neon gradient surfaces and glowing borders",
-            checked = cfg.appIncludeGlassUi,
-            onCheckedChange = { checked -> onUpdate { it.copy(appIncludeGlassUi = checked) } }
-        )
-        GlassToggleRow(
-            title = "Offline Crash-Safe Persistence",
-            subtitle = "Adds SharedPreferences / file caching with try-catch guards",
-            checked = cfg.appIncludeOfflineCache,
-            onCheckedChange = { checked -> onUpdate { it.copy(appIncludeOfflineCache = checked) } }
-        )
-    }
-}
-
-@Composable
-private fun ScriptModeCard(
-    cfg: BuildConfigState,
-    onUpdate: ((BuildConfigState) -> BuildConfigState) -> Unit
-) {
-    GlassCard {
-        GlassSectionHeader(
-            title = "Script Mode (install.sh)",
-            subtitle = "Automated panels, server setup & keepalive tooling",
-            icon = Icons.Default.Code
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        GlassDropdownSelector(
-            label = "Script Category",
-            selectedValue = cfg.scriptType,
-            options = BuildOptions.scriptTypes,
-            onOptionSelected = { v -> onUpdate { it.copy(scriptType = v) } }
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        GlassToggleRow(
-            title = "Generate Systemd Service Unit",
-            subtitle = "Boot-persistent background process with journald logging",
-            checked = cfg.scriptIncludeSystemd,
-            onCheckedChange = { checked -> onUpdate { it.copy(scriptIncludeSystemd = checked) } }
-        )
-        GlassToggleRow(
-            title = "Auto-Restart & Keepalive Watchdog",
-            subtitle = "Monitors health endpoint and restarts cleanly on crash",
-            checked = cfg.scriptIncludeAutoRestart,
-            onCheckedChange = { checked -> onUpdate { it.copy(scriptIncludeAutoRestart = checked) } }
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LauncherModeCard(
-    cfg: BuildConfigState,
-    onUpdate: ((BuildConfigState) -> BuildConfigState) -> Unit
-) {
-    val palette = LocalLiquidPalette.current
-    GlassCard {
-        GlassSectionHeader(
-            title = "Custom Launcher (My Edition)",
-            subtitle = "Build a standalone custom Minecraft edition & runtime",
-            icon = Icons.Default.RocketLaunch
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        OutlinedTextField(
-            value = cfg.launcherEditionName,
-            onValueChange = { value -> onUpdate { it.copy(launcherEditionName = value) } },
-            label = { Text("Edition / Launcher Name") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            colors = liquidTextFieldColors(palette)
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        GlassDropdownSelector(
-            label = "Base Engine",
-            selectedValue = cfg.launcherEngine,
-            options = BuildOptions.launcherEngines,
-            onOptionSelected = { v -> onUpdate { it.copy(launcherEngine = v) } }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        GlassDropdownSelector(
-            label = "Target Minecraft Version",
-            selectedValue = cfg.launcherVersion,
-            options = BuildOptions.minecraftVersions,
-            onOptionSelected = { v -> onUpdate { it.copy(launcherVersion = v) } }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        GlassDropdownSelector(
-            label = "Auth Mode",
-            selectedValue = cfg.launcherAuthMode,
-            options = BuildOptions.launcherAuthModes,
-            onOptionSelected = { v -> onUpdate { it.copy(launcherAuthMode = v) } }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        GlassDropdownSelector(
-            label = "JVM Flags Preset",
-            selectedValue = cfg.launcherJvmPreset,
-            options = BuildOptions.launcherJvmPresets,
-            onOptionSelected = { v -> onUpdate { it.copy(launcherJvmPreset = v) } }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = "Java Runtime",
-            color = palette.textSecondary,
-            fontSize = 11.sp
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            BuildOptions.javaVersions.forEach { jv ->
-                LiquidSelectableChip(
-                    label = jv,
-                    selected = cfg.launcherJavaVersion == jv,
-                    onClick = { onUpdate { it.copy(launcherJavaVersion = jv) } }
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        GlassToggleRow(
-            title = "Auto-Updater Channel",
-            subtitle = "Delta-sync manifests & mod overrides automatically",
-            checked = cfg.launcherAutoUpdater,
-            onCheckedChange = { checked -> onUpdate { it.copy(launcherAutoUpdater = checked) } }
-        )
-        GlassToggleRow(
-            title = "Bundle Performance Mod Pack",
-            subtitle = "Includes Lithium / Sodium / FerriteCore equivalent profile",
-            checked = cfg.launcherBundledMods,
-            onCheckedChange = { checked -> onUpdate { it.copy(launcherBundledMods = checked) } }
-        )
-        GlassToggleRow(
-            title = "Custom Branding & Liquid Theme",
-            subtitle = "Applies custom splash screen, window icon, and dark glass UI",
-            checked = cfg.launcherCustomTheme,
-            onCheckedChange = { checked -> onUpdate { it.copy(launcherCustomTheme = checked) } }
-        )
-    }
-}
-
-@Composable
-fun liquidTextFieldColors(palette: com.minx.minxforgeproject.ui.theme.LiquidPalette) = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = palette.accent,
-    unfocusedBorderColor = palette.accent.copy(alpha = 0.28f),
-    focusedLabelColor = palette.accent,
-    unfocusedLabelColor = palette.textSecondary,
-    focusedTextColor = palette.textPrimary,
-    unfocusedTextColor = palette.textPrimary,
-    cursorColor = palette.accent,
-    focusedContainerColor = Color.White.copy(alpha = 0.06f),
-    unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
-)
-
-private fun quickPromptsFor(mode: BuildMode): List<Pair<String, String>> = when (mode) {
-    BuildMode.PLUGIN -> listOf(
-        "Economy + GUI" to "Create a full economy plugin with Vault hook, /balance, /pay, chest GUI shop, and async SQLite storage.",
-        "Anti-Lag Core" to "Build an entity optimizer and chunk limiter plugin with live TPS dashboard and reload command."
-    )
-    BuildMode.MOD -> listOf(
-        "RPG HUD" to "Create a sleek RPG stamina and mana HUD mod with custom keybinds and config screen.",
-        "Magic Tools" to "Add elemental crafting tools, particle trails, and custom sound effects with full datagen."
-    )
-    BuildMode.APP -> listOf(
-        "Dashboard App" to "Build a modern Jetpack Compose Material 3 companion dashboard with offline cache and live charts.",
-        "Arcade Game" to "Create a smooth 60fps neon arcade dodge game with touch steering, combo scoring, and high scores."
-    )
-    BuildMode.SCRIPT -> listOf(
-        "Web Panel" to "Generate an idempotent install.sh that deploys a lightweight HTTPS server management dashboard with auth.",
-        "Auto Keepalive" to "Create a safe keepalive script that checks process health, rotates logs, and auto-restarts on failure."
-    )
-    BuildMode.LAUNCHER -> listOf(
-        "FPS Edition" to "Design a standalone Minecraft launcher featuring custom skin cache, one-click modpack profiles, and memory slider.",
-        "Clan Pack" to "Build a branded private-server edition launcher with automatic server ping, whitelist check, and updater."
-    )
 }
