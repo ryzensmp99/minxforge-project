@@ -7,41 +7,39 @@ import java.util.regex.Pattern
 
 object ProjectParser {
 
-    /**
-     * Bulletproof 3-layer multi-file extractor.
-     * NEVER creates or dumps GENERATED_BLUEPRINT.md.
-     */
+    private val MARKDOWN_FILE_HEADER_PATTERN = Pattern.compile(
+        "(?m)^(?:#{1,4}\\s*(?:FILE|File)\\s*:|---\\s*FILE\\s*:|\\*\\*(?:FILE|File)\\s*:|//\\s*FILE\\s*:)\\s*([^\\r\\n\\-*`]+?)(?:\\s*---|\\*\\*)?\\s*\\r?\\n```[a-zA-Z0-9_+.-]*\\r?\\n([\\s\\S]*?)\\r?\\n```"
+    )
+
+    private val PARTIAL_FILE_BLOCK_PATTERN = Pattern.compile(
+        "\"path\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])+)\"\\s*,\\s*\"content\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)(?:\"|$)"
+    )
+
     fun parseFiles(raw: String): List<GeneratedFile> {
         val clean = raw.trim()
         if (clean.isBlank()) return emptyList()
 
         val extracted = mutableListOf<GeneratedFile>()
 
-        // Layer 1: Strict or sanitized JSON parse
-        val jsonFiles = parseViaJson(clean)
-        extracted.addAll(jsonFiles)
+        // Layer 1: Strict or repaired JSON parse
+        extracted.addAll(parseViaJson(clean))
 
-        // Layer 2: Markdown File Headers (### FILE: path/to/file or File: path/to/file)
+        // Layer 2: Markdown file headers with fenced code blocks
         if (extracted.isEmpty()) {
-            val mdFiles = parseViaMarkdownHeaders(clean)
-            extracted.addAll(mdFiles)
+            extracted.addAll(parseViaMarkdownHeaders(clean))
         }
 
         // Layer 3: Fault-tolerant streaming parser for truncated JSON
         if (extracted.isEmpty()) {
-            val partialFiles = parsePartialJsonBlocks(clean)
-            extracted.addAll(partialFiles)
+            extracted.addAll(parsePartialJsonBlocks(clean))
         }
 
-        // Strict sanitization: strip invalid paths, empty contents, accidental code fences, and skip any blueprint dump
         return sanitizeAndDeduplicate(extracted)
     }
 
-    /**
-     * Checks if the response appears cut off mid-JSON or mid-markdown block
-     */
     fun isResponseTruncated(raw: String): Boolean {
         val t = raw.trimEnd()
+        if (t.isBlank()) return false
         if (t.endsWith("}") || t.endsWith("]") || t.endsWith("```")) {
             var openBraces = 0
             var insideQuote = false
@@ -106,56 +104,54 @@ object ProjectParser {
 
     private fun parseViaJson(raw: String): List<GeneratedFile> {
         val files = mutableListOf<GeneratedFile>()
-        try {
-            var candidate = raw
-            if (candidate.startsWith("```")) {
-                candidate = candidate.substringAfter("\n")
-            }
-            if (candidate.endsWith("```")) {
-                candidate = candidate.substringBeforeLast("```")
-            }
-            candidate = candidate.trim()
+        val candidate = stripJsonFence(raw)
 
-            val start = candidate.indexOf('{')
-            val end = candidate.lastIndexOf('}')
-            if (start != -1 && end != -1 && end > start) {
-                val jsonSub = candidate.substring(start, end + 1)
+        val objectStart = candidate.indexOf('{')
+        val objectEnd = candidate.lastIndexOf('}')
+        if (objectStart != -1 && objectEnd > objectStart) {
+            val jsonSub = repairTrailingCommas(candidate.substring(objectStart, objectEnd + 1))
+            try {
                 val root = JSONObject(jsonSub)
                 val filesArr = root.optJSONArray("files") ?: JSONArray()
-                for (i in 0 until filesArr.length()) {
-                    val item = filesArr.optJSONObject(i) ?: continue
-                    val path = item.optString("path", "").trim()
-                    val content = item.optString("content", "")
-                    if (path.isNotBlank() && content.isNotBlank()) {
-                        files.add(GeneratedFile(path, content))
-                    }
+                extractFromJsonArray(filesArr, files)
+            } catch (_: Throwable) {
+            }
+        }
+
+        if (files.isEmpty()) {
+            val arrStart = candidate.indexOf('[')
+            val arrEnd = candidate.lastIndexOf(']')
+            if (arrStart != -1 && arrEnd > arrStart) {
+                val arrSub = repairTrailingCommas(candidate.substring(arrStart, arrEnd + 1))
+                try {
+                    extractFromJsonArray(JSONArray(arrSub), files)
+                } catch (_: Throwable) {
                 }
             }
-        } catch (_: Throwable) {
         }
+
         return files
+    }
+
+    private fun extractFromJsonArray(filesArr: JSONArray, out: MutableList<GeneratedFile>) {
+        for (i in 0 until filesArr.length()) {
+            val item = filesArr.optJSONObject(i) ?: continue
+            val path = item.optString("path", "").ifBlank { item.optString("file", "") }
+            val content = item.optString("content", "").ifBlank { item.optString("code", "") }
+            if (path.isNotBlank() && content.isNotBlank()) {
+                out.add(GeneratedFile(path = path, content = content))
+            }
+        }
     }
 
     private fun parseViaMarkdownHeaders(raw: String): List<GeneratedFile> {
         val files = mutableListOf<GeneratedFile>()
-        val headerRegex = Pattern.compile(
-            "(?m)^(?:###\\s*FILE:|---\\s*FILE:|FILE:|\\*\\*File:?\\*\\*)\\s*`?([^`\\r\\n]+?)`?(?:\\s*---)?\\s*$"
-        )
-        val matcher = headerRegex.matcher(raw)
-        val matches = mutableListOf<Pair<String, IntRange>>()
+        val matcher = MARKDOWN_FILE_HEADER_PATTERN.matcher(raw)
         while (matcher.find()) {
-            val path = matcher.group(1)?.trim() ?: continue
-            matches.add(path to (matcher.start()..matcher.end()))
-        }
-
-        for (i in matches.indices) {
-            val (path, range) = matches[i]
-            val startIdx = range.last + 1
-            val endIdx = if (i + 1 < matches.size) matches[i + 1].second.first else raw.length
-            if (startIdx >= endIdx) continue
-            val block = stripOuterCodeFence(raw.substring(startIdx, endIdx))
-            if (path.isNotBlank() && block.isNotBlank()) {
-                files.add(GeneratedFile(path, block))
+            val path = matcher.group(1)?.trim().orEmpty()
+            val content = matcher.group(2).orEmpty()
+            if (path.isNotBlank() && content.isNotBlank()) {
+                files.add(GeneratedFile(path = path, content = content))
             }
         }
         return files
@@ -163,95 +159,95 @@ object ProjectParser {
 
     private fun parsePartialJsonBlocks(raw: String): List<GeneratedFile> {
         val files = mutableListOf<GeneratedFile>()
-        var idx = 0
-        val len = raw.length
-        while (idx < len) {
-            val pathKeyIdx = raw.indexOf("\"path\"", idx)
-            if (pathKeyIdx == -1) break
-
-            val pathValueStart = findJsonStringStartAfterColon(raw, pathKeyIdx + 6)
-            if (pathValueStart == -1) {
-                idx = pathKeyIdx + 6
-                continue
-            }
-            val pathDecoded = readJsonStringAt(raw, pathValueStart)
-            if (pathDecoded == null) {
-                idx = pathValueStart + 1
-                continue
-            }
-            val (path, afterPathIdx) = pathDecoded
-
-            val contentKeyIdx = raw.indexOf("\"content\"", afterPathIdx)
-            if (contentKeyIdx == -1) break
-
-            val nextPathKeyIdx = raw.indexOf("\"path\"", afterPathIdx)
-            if (nextPathKeyIdx != -1 && nextPathKeyIdx < contentKeyIdx) {
-                idx = nextPathKeyIdx
-                continue
-            }
-
-            val contentValueStart = findJsonStringStartAfterColon(raw, contentKeyIdx + 9)
-            if (contentValueStart == -1) {
-                idx = contentKeyIdx + 9
-                continue
-            }
-            val contentDecoded = readJsonStringAt(raw, contentValueStart)
-            if (contentDecoded == null) {
-                break
-            }
-            val (content, afterContentIdx) = contentDecoded
+        val matcher = PARTIAL_FILE_BLOCK_PATTERN.matcher(raw)
+        while (matcher.find()) {
+            val rawPath = matcher.group(1).orEmpty()
+            val rawContent = matcher.group(2).orEmpty()
+            val path = unescapeJsonString(rawPath)
+            val content = unescapeJsonString(rawContent)
             if (path.isNotBlank() && content.isNotBlank()) {
-                files.add(GeneratedFile(path, content))
+                files.add(GeneratedFile(path = path, content = content))
             }
-            idx = afterContentIdx
         }
         return files
     }
 
-    private fun findJsonStringStartAfterColon(s: String, fromIndex: Int): Int {
-        var i = fromIndex
-        while (i < s.length && s[i].isWhitespace()) i++
-        if (i >= s.length || s[i] != ':') return -1
-        i++
-        while (i < s.length && s[i].isWhitespace()) i++
-        return if (i < s.length && s[i] == '"') i else -1
+    private fun stripJsonFence(raw: String): String {
+        var candidate = raw.trim()
+        if (candidate.startsWith("```")) {
+            val firstNl = candidate.indexOf('\n')
+            if (firstNl != -1) {
+                candidate = candidate.substring(firstNl + 1)
+            }
+        }
+        if (candidate.endsWith("```")) {
+            candidate = candidate.substringBeforeLast("```")
+        }
+        return candidate.trim()
     }
 
-    private fun readJsonStringAt(s: String, quoteIndex: Int): Pair<String, Int>? {
-        if (quoteIndex < 0 || quoteIndex >= s.length || s[quoteIndex] != '"') return null
-        val sb = StringBuilder()
-        var i = quoteIndex + 1
-        while (i < s.length) {
-            val c = s[i]
-            if (c == '"') {
-                return sb.toString() to (i + 1)
-            }
-            if (c == '\\') {
-                if (i + 1 >= s.length) return null
-                when (val esc = s[i + 1]) {
-                    '"' -> sb.append('"')
-                    '\\' -> sb.append('\\')
-                    '/' -> sb.append('/')
-                    'b' -> sb.append('\b')
-                    'f' -> sb.append('\u000C')
-                    'n' -> sb.append('\n')
-                    'r' -> sb.append('\r')
-                    't' -> sb.append('\t')
-                    'u' -> {
-                        if (i + 5 >= s.length) return null
-                        val hex = s.substring(i + 2, i + 6)
-                        val code = hex.toIntOrNull(16) ?: return null
-                        sb.append(code.toChar())
-                        i += 4
+    private fun repairTrailingCommas(json: String): String {
+        return json
+            .replace(Regex(",\\s*\\}"), "}")
+            .replace(Regex(",\\s*\\]"), "]")
+    }
+
+    private fun unescapeJsonString(input: String): String {
+        val sb = StringBuilder(input.length)
+        var i = 0
+        while (i < input.length) {
+            val c = input[i]
+            if (c == '\\' && i + 1 < input.length) {
+                when (val next = input[i + 1]) {
+                    'n' -> {
+                        sb.append('\n')
+                        i += 2
                     }
-                    else -> sb.append(esc)
+                    'r' -> {
+                        sb.append('\r')
+                        i += 2
+                    }
+                    't' -> {
+                        sb.append('\t')
+                        i += 2
+                    }
+                    '"' -> {
+                        sb.append('"')
+                        i += 2
+                    }
+                    '\\' -> {
+                        sb.append('\\')
+                        i += 2
+                    }
+                    '/' -> {
+                        sb.append('/')
+                        i += 2
+                    }
+                    'u' -> {
+                        if (i + 5 < input.length) {
+                            val hex = input.substring(i + 2, i + 6)
+                            try {
+                                sb.append(hex.toInt(16).toChar())
+                                i += 6
+                            } catch (_: Throwable) {
+                                sb.append(c)
+                                i++
+                            }
+                        } else {
+                            sb.append(c)
+                            i++
+                        }
+                    }
+                    else -> {
+                        sb.append(next)
+                        i += 2
+                    }
                 }
-                i += 2
             } else {
                 sb.append(c)
                 i++
             }
         }
-        return null
+        return sb.toString()
     }
 }
