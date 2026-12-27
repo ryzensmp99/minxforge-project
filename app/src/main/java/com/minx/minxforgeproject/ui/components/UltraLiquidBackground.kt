@@ -26,6 +26,7 @@ import com.minx.minxforgeproject.ui.theme.StudioThemeState
 @Composable
 fun UltraLiquidBackground(
     modifier: Modifier = Modifier,
+    glowIntensityProvider: () -> Float = { StudioThemeState.glowIntensity },
     content: @Composable BoxScope.() -> Unit
 ) {
     val palette = LocalLiquidPalette.current
@@ -45,13 +46,14 @@ fun UltraLiquidBackground(
                 accent = palette.accent,
                 buttonColor = palette.liquidButton,
                 secondaryGlow = palette.glowSecondary,
-                glowIntensity = palette.glowIntensity
+                glowIntensityProvider = glowIntensityProvider
             )
         } else {
             StaticLiquidOrbsLayer(
                 accent = palette.accent,
                 buttonColor = palette.liquidButton,
-                glowIntensity = palette.glowIntensity
+                secondaryGlow = palette.glowSecondary,
+                glowIntensityProvider = glowIntensityProvider
             )
         }
         content()
@@ -63,14 +65,14 @@ private fun AnimatedLiquidOrbsLayer(
     accent: Color,
     buttonColor: Color,
     secondaryGlow: Color,
-    glowIntensity: Float
+    glowIntensityProvider: () -> Float
 ) {
     val infinite = rememberInfiniteTransition(label = "liquid_orbs")
     val driftA = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 11_000, easing = LinearEasing),
+            animation = tween(durationMillis = 12_000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "orb_drift_a"
@@ -79,24 +81,31 @@ private fun AnimatedLiquidOrbsLayer(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14_000, easing = LinearEasing),
+            animation = tween(durationMillis = 15_000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "orb_drift_b"
     )
+    val driftC = infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 18_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "orb_drift_c"
+    )
 
-    val accentAlpha = (0.19f * glowIntensity).coerceIn(0.05f, 0.28f)
-    val buttonAlpha = (0.20f * glowIntensity).coerceIn(0.05f, 0.28f)
-    val secondaryAlpha = (0.12f * glowIntensity).coerceIn(0.03f, 0.18f)
-
-    val orbAccentColor = remember(accent, accentAlpha) { accent.copy(alpha = accentAlpha) }
-    val orbButtonColor = remember(buttonColor, buttonAlpha) { buttonColor.copy(alpha = buttonAlpha) }
-    val orbSecondaryColor = remember(secondaryGlow, secondaryAlpha) { secondaryGlow.copy(alpha = secondaryAlpha) }
+    val orbAccentColor = remember(accent) { accent.copy(alpha = 0.24f) }
+    val orbButtonColor = remember(buttonColor) { buttonColor.copy(alpha = 0.22f) }
+    val orbSecondaryColor = remember(secondaryGlow) { secondaryGlow.copy(alpha = 0.14f) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = 0.99f }
+            .graphicsLayer {
+                alpha = glowIntensityProvider().coerceIn(0.2f, 1.0f).times(0.88f).coerceIn(0.18f, 0.88f)
+            }
     ) {
         Canvas(
             modifier = Modifier
@@ -108,14 +117,15 @@ private fun AnimatedLiquidOrbsLayer(
                 }
         ) {
             val r1 = size.minDimension * 0.72f
+            val c1 = Offset(size.width * 0.20f, size.height * 0.16f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(orbAccentColor, Color.Transparent),
-                    center = Offset(size.width * 0.20f, size.height * 0.16f),
+                    center = c1,
                     radius = r1
                 ),
                 radius = r1,
-                center = Offset(size.width * 0.20f, size.height * 0.16f)
+                center = c1
             )
         }
 
@@ -124,19 +134,20 @@ private fun AnimatedLiquidOrbsLayer(
                 .fillMaxSize()
                 .graphicsLayer {
                     val d = driftB.value
-                    translationX = (0.5f - d) * 150f
-                    translationY = (0.5f - d) * 110f
+                    translationX = (0.5f - d) * 130f
+                    translationY = (d - 0.5f) * 110f
                 }
         ) {
-            val r2 = size.minDimension * 0.78f
+            val r2 = size.minDimension * 0.76f
+            val c2 = Offset(size.width * 0.84f, size.height * 0.76f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(orbButtonColor, Color.Transparent),
-                    center = Offset(size.width * 0.84f, size.height * 0.78f),
+                    center = c2,
                     radius = r2
                 ),
                 radius = r2,
-                center = Offset(size.width * 0.84f, size.height * 0.78f)
+                center = c2
             )
         }
 
@@ -144,22 +155,21 @@ private fun AnimatedLiquidOrbsLayer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val d = driftA.value
-                    val scale = 0.94f + (d * 0.12f)
-                    scaleX = scale
-                    scaleY = scale
-                    translationY = (0.5f - d) * 70f
+                    val d = driftC.value
+                    translationX = (d - 0.5f) * 95f
+                    translationY = (0.5f - d) * 75f
                 }
         ) {
-            val r3 = size.minDimension * 0.56f
+            val r3 = size.minDimension * 0.58f
+            val c3 = Offset(size.width * 0.78f, size.height * 0.24f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(orbSecondaryColor, Color.Transparent),
-                    center = Offset(size.width * 0.52f, size.height * 0.48f),
+                    center = c3,
                     radius = r3
                 ),
                 radius = r3,
-                center = Offset(size.width * 0.52f, size.height * 0.48f)
+                center = c3
             )
         }
     }
@@ -169,39 +179,54 @@ private fun AnimatedLiquidOrbsLayer(
 private fun StaticLiquidOrbsLayer(
     accent: Color,
     buttonColor: Color,
-    glowIntensity: Float
+    secondaryGlow: Color,
+    glowIntensityProvider: () -> Float
 ) {
-    val orbAccentColor = remember(accent, glowIntensity) {
-        accent.copy(alpha = (0.14f * glowIntensity).coerceIn(0.04f, 0.22f))
-    }
-    val orbButtonColor = remember(buttonColor, glowIntensity) {
-        buttonColor.copy(alpha = (0.15f * glowIntensity).coerceIn(0.04f, 0.22f))
-    }
+    val orbAccentColor = remember(accent) { accent.copy(alpha = 0.22f) }
+    val orbButtonColor = remember(buttonColor) { buttonColor.copy(alpha = 0.20f) }
+    val orbSecondaryColor = remember(secondaryGlow) { secondaryGlow.copy(alpha = 0.12f) }
 
     Canvas(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer { }
+            .graphicsLayer {
+                alpha = glowIntensityProvider().coerceIn(0.2f, 1.0f).times(0.84f).coerceIn(0.16f, 0.84f)
+            }
     ) {
-        val r1 = size.minDimension * 0.68f
+        val r1 = size.minDimension * 0.70f
+        val c1 = Offset(size.width * 0.20f, size.height * 0.16f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(orbAccentColor, Color.Transparent),
-                center = Offset(size.width * 0.2f, size.height * 0.16f),
+                center = c1,
                 radius = r1
             ),
             radius = r1,
-            center = Offset(size.width * 0.2f, size.height * 0.16f)
+            center = c1
         )
-        val r2 = size.minDimension * 0.72f
+
+        val r2 = size.minDimension * 0.74f
+        val c2 = Offset(size.width * 0.84f, size.height * 0.78f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(orbButtonColor, Color.Transparent),
-                center = Offset(size.width * 0.85f, size.height * 0.80f),
+                center = c2,
                 radius = r2
             ),
             radius = r2,
-            center = Offset(size.width * 0.85f, size.height * 0.80f)
+            center = c2
+        )
+
+        val r3 = size.minDimension * 0.52f
+        val c3 = Offset(size.width * 0.76f, size.height * 0.24f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(orbSecondaryColor, Color.Transparent),
+                center = c3,
+                radius = r3
+            ),
+            radius = r3,
+            center = c3
         )
     }
 }
