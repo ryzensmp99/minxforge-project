@@ -1,6 +1,7 @@
 package com.minx.minxforgeproject.viewmodel
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.minx.minxforgeproject.MinxStudioApp
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 data class StudioUiState(
     val selectedTab: StudioTab = StudioTab.BUILD,
@@ -78,7 +80,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             )
 
             val crashPrefs = getApplication<Application>()
-                .getSharedPreferences(MinxStudioApp.CRASH_PREFS, android.content.Context.MODE_PRIVATE)
+                .getSharedPreferences(MinxStudioApp.CRASH_PREFS, Context.MODE_PRIVATE)
             val lastCrash = crashPrefs.getString(MinxStudioApp.KEY_LAST_CRASH, null)
             if (!lastCrash.isNullOrBlank()) {
                 appendLog(LogLevel.WARN, "Recovered from prior session error: $lastCrash")
@@ -102,47 +104,56 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateBuildConfig(transform: (BuildConfigState) -> BuildConfigState) {
-        _uiState.update { it.copy(buildConfig = transform(it.buildConfig)) }
+        _uiState.update { current ->
+            current.copy(buildConfig = transform(current.buildConfig))
+        }
     }
 
-    fun updateSettings(persist: Boolean = false, transform: (StudioSettings) -> StudioSettings) {
-        val updated = transform(_uiState.value.settings)
-        _uiState.update {
-            it.copy(
-                settings = updated,
-                activeModelId = if (!it.isBuilding) updated.defaultModelId else it.activeModelId
-            )
+    fun updateSettings(
+        persist: Boolean = true,
+        transform: (StudioSettings) -> StudioSettings
+    ) {
+        var updatedSettings: StudioSettings? = null
+        _uiState.update { current ->
+            val next = transform(current.settings)
+            updatedSettings = next
+            val nextActive = if (next.defaultModelId != current.settings.defaultModelId) {
+                next.defaultModelId
+            } else {
+                current.activeModelId
+            }
+            current.copy(settings = next, activeModelId = nextActive)
         }
         if (persist) {
-            preferences.saveSettings(updated)
+            updatedSettings?.let { preferences.saveSettings(it) }
         }
     }
 
     fun applyThemePreset(preset: LiquidThemePreset) {
-        updateSettings(persist = true) {
-            it.copy(
+        updateSettings(persist = true) { current ->
+            current.copy(
                 themePresetId = preset.id,
                 accentColorHex = preset.accentColor,
                 liquidButtonColorHex = preset.liquidButtonColor
             )
         }
         appendLog(LogLevel.INFO, "Applied theme preset: ${preset.id}")
-        showBanner("Theme applied: ${preset.id}")
+        showBanner("Theme applied")
     }
 
-    fun saveSettings() {
+    fun saveSettingsExplicitly() {
         val current = _uiState.value.settings
-        val ok = preferences.saveSettings(current)
-        if (ok) {
-            appendLog(LogLevel.SUCCESS, "Settings saved securely.")
+        val saved = preferences.saveSettings(current)
+        if (saved) {
+            appendLog(LogLevel.SUCCESS, "Settings saved securely to device preferences.")
             showBanner("Settings saved")
         } else {
-            appendLog(LogLevel.ERROR, "Failed to persist settings.")
-            showBanner("Unable to save settings")
+            appendLog(LogLevel.ERROR, "Failed to save settings.")
+            showBanner("Could not save settings")
         }
     }
 
-    fun resetSettings() {
+    fun resetSettingsToDefault() {
         val defaults = preferences.resetSettings()
         _uiState.update {
             it.copy(
@@ -151,211 +162,218 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 bannerMessage = "Settings reset to defaults"
             )
         }
-        appendLog(LogLevel.WARN, "Settings reset to defaults.")
+        appendLog(LogLevel.WARN, "Settings reset to default configuration.")
     }
 
     fun testGeminiConnection() {
-        val current = _uiState.value.settings
-        if (_uiState.value.isTestingKey) return
+        val snapshot = _uiState.value
+        if (snapshot.isTestingKey) return
+        val apiKey = snapshot.settings.geminiApiKey.trim()
+        if (apiKey.isBlank()) {
+            appendLog(LogLevel.WARN, "Enter a Gemini API key before testing connection.")
+            showBanner("Gemini API key is empty")
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingKey = true) }
-            appendLog(LogLevel.API, "Testing Gemini API connection...")
-            val result = GeminiClient.testConnection(
-                apiKey = current.geminiApiKey,
-                preferredModelId = current.defaultModelId,
-                smartFallback = current.smartFallbackEnabled,
-                onLog = { level, msg -> appendLog(level, msg) }
-            )
-            _uiState.update {
-                it.copy(
-                    isTestingKey = false,
-                    activeModelId = if (result.success) result.modelUsed else it.activeModelId,
-                    bannerMessage = result.message
+            try {
+                val result = GeminiClient.testConnection(
+                    apiKey = apiKey,
+                    preferredModelId = snapshot.settings.defaultModelId,
+                    smartFallback = snapshot.settings.smartFallbackEnabled,
+                    onLog = { level, msg -> appendLog(level, msg) }
                 )
+                if (result.success) {
+                    _uiState.update {
+                        it.copy(
+                            activeModelId = result.modelUsed,
+                            bannerMessage = result.message
+                        )
+                    }
+                } else {
+                    showBanner("Gemini test failed: ${result.message}")
+                }
+            } catch (e: Throwable) {
+                val err = e.message ?: e.javaClass.simpleName
+                appendLog(LogLevel.ERROR, "Connection test error: $err")
+                showBanner("Test failed: $err")
+            } finally {
+                _uiState.update { it.copy(isTestingKey = false) }
             }
         }
     }
 
     fun startBuild() {
-        if (_uiState.value.isBuilding) return
         val snapshot = _uiState.value
+        if (snapshot.isBuilding) return
+
         val config = snapshot.buildConfig
         val settings = snapshot.settings
         val mode = extractBuildMode(config)
-        val projectName = extractConfigField(config, "projectName")
-            ?.ifBlank { null }
-            ?: "Minx${mode.name.lowercase().replaceFirstChar { it.uppercase() }}Project"
-        val targetLabel = "${mode.label} • ${mode.badge}"
+        val projectName = extractProjectName(config, mode)
+        val targetLabel = extractTargetLabel(config, mode)
+        val consoleTab = StudioTab.entries.getOrNull(2)
 
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
+                    selectedTab = consoleTab ?: it.selectedTab,
                     isBuilding = true,
                     buildProgress = 0.08f,
-                    buildStatusText = "Preparing ${mode.label} blueprint...",
-                    activeModelId = settings.defaultModelId
+                    buildStatusText = "Preparing ${mode.label} build..."
                 )
             }
-            appendLog(LogLevel.INFO, "Starting build for '$projectName' (${mode.label}).")
-            delay(250)
+            appendLog(LogLevel.INFO, "Starting ${mode.label} generation for '$projectName'...")
 
-            val prompt = "Generate a complete ${mode.label} project named '$projectName'. Config: $config"
-            if (settings.geminiApiKey.isBlank()) {
-                appendLog(LogLevel.WARN, "No Gemini API key configured. Generating local starter blueprint.")
-                _uiState.update {
-                    it.copy(
-                        buildProgress = 0.65f,
-                        buildStatusText = "Synthesizing starter files..."
-                    )
-                }
-                delay(350)
-                val starterFiles = listOf(
-                    GeneratedFile(
-                        path = "README.md",
-                        content = "# $projectName\n\nGenerated in local preview mode by Minx AI Studio ($targetLabel).\nAdd a Gemini API key in Settings for full AI synthesis.\n"
-                    ),
-                    GeneratedFile(
-                        path = "config/minxforge.json",
-                        content = "{\n  \"name\": \"$projectName\",\n  \"mode\": \"${mode.name}\",\n  \"model\": \"demo\"\n}\n"
-                    )
-                )
-                val project = StudioProject(
-                    id = "proj-${System.currentTimeMillis()}",
-                    name = projectName,
-                    mode = mode,
-                    summary = "Starter ${mode.label} scaffold generated locally.",
-                    targetLabel = targetLabel,
-                    modelUsed = "demo-local",
-                    createdAt = System.currentTimeMillis(),
-                    files = starterFiles,
-                    usedDemoMode = true
-                )
-                val updatedProjects = listOf(project) + _uiState.value.projects
-                repository.saveProjects(updatedProjects)
-                _uiState.update {
-                    it.copy(
-                        projects = updatedProjects,
-                        isBuilding = false,
-                        buildProgress = 1f,
-                        buildStatusText = "Completed (Demo)",
-                        bannerMessage = "Created starter project: $projectName"
-                    )
-                }
-                appendLog(LogLevel.SUCCESS, "Saved demo project '$projectName' (${starterFiles.size} files).")
-                return@launch
-            }
-
-            _uiState.update {
-                it.copy(
-                    buildProgress = 0.3f,
-                    buildStatusText = "Calling Gemini (${settings.defaultModelId})..."
-                )
-            }
-
-            val result = GeminiClient.generateProject(
-                apiKey = settings.geminiApiKey,
-                preferredModelId = settings.defaultModelId,
-                smartFallback = settings.smartFallbackEnabled,
-                prompt = prompt,
-                onModelActive = { modelId ->
+            try {
+                val apiKey = settings.geminiApiKey.trim()
+                if (apiKey.isBlank()) {
+                    appendLog(LogLevel.WARN, "No Gemini API key set. Running offline preview generator.")
+                    _uiState.update {
+                        it.copy(buildProgress = 0.45f, buildStatusText = "Synthesizing preview files...")
+                    }
+                    delay(450)
+                    val demoProject = buildDemoProject(projectName, mode, targetLabel, settings.defaultModelId)
+                    persistNewProject(demoProject)
                     _uiState.update {
                         it.copy(
-                            activeModelId = modelId,
-                            buildStatusText = "Synthesizing with $modelId..."
+                            buildProgress = 1f,
+                            buildStatusText = "Preview build complete",
+                            bannerMessage = "Generated preview: ${demoProject.name}"
                         )
                     }
-                },
-                onLog = { level, msg -> appendLog(level, msg) }
-            )
-
-            if (result.success) {
-                val files = if (result.files.isNotEmpty()) {
-                    result.files
+                    appendLog(LogLevel.SUCCESS, "Saved preview project '${demoProject.name}' (${demoProject.files.size} files).")
                 } else {
-                    listOf(
-                        GeneratedFile(
-                            path = "RESPONSE.md",
-                            content = result.rawText.ifBlank { "Generated successfully with ${result.modelUsed}." }
+                    _uiState.update {
+                        it.copy(buildProgress = 0.25f, buildStatusText = "Contacting ${settings.defaultModelId}...")
+                    }
+                    val prompt = buildGenerationPrompt(config, mode, projectName, targetLabel)
+                    val result = GeminiClient.generateProject(
+                        apiKey = apiKey,
+                        preferredModelId = settings.defaultModelId,
+                        smartFallback = settings.smartFallbackEnabled,
+                        prompt = prompt,
+                        onModelActive = { activeId ->
+                            _uiState.update {
+                                it.copy(
+                                    activeModelId = activeId,
+                                    buildProgress = 0.6f,
+                                    buildStatusText = "Generating with $activeId..."
+                                )
+                            }
+                        },
+                        onLog = { level, msg -> appendLog(level, msg) }
+                    )
+                    if (result.success) {
+                        val generatedFiles = result.files.ifEmpty {
+                            listOf(
+                                GeneratedFile(
+                                    path = "README.md",
+                                    content = result.rawText.ifBlank { "# $projectName\n\nGenerated by Minx AI Studio." }
+                                )
+                            )
+                        }
+                        val newProject = StudioProject(
+                            id = UUID.randomUUID().toString(),
+                            name = projectName,
+                            mode = mode,
+                            summary = "Generated via ${result.modelUsed} for $targetLabel",
+                            targetLabel = targetLabel,
+                            modelUsed = result.modelUsed,
+                            createdAt = System.currentTimeMillis(),
+                            files = generatedFiles,
+                            usedDemoMode = false
                         )
-                    )
+                        persistNewProject(newProject)
+                        _uiState.update {
+                            it.copy(
+                                activeModelId = result.modelUsed,
+                                buildProgress = 1f,
+                                buildStatusText = "Build complete (${result.modelUsed})",
+                                bannerMessage = "Built ${newProject.name} (${generatedFiles.size} files)"
+                            )
+                        }
+                        appendLog(LogLevel.SUCCESS, "Saved '${newProject.name}' with ${generatedFiles.size} file(s).")
+                    } else {
+                        val err = result.errorMessage ?: "Generation failed"
+                        appendLog(LogLevel.ERROR, "Build failed: $err")
+                        _uiState.update {
+                            it.copy(
+                                buildProgress = 0f,
+                                buildStatusText = "Build failed",
+                                bannerMessage = err
+                            )
+                        }
+                    }
                 }
-                val project = StudioProject(
-                    id = "proj-${System.currentTimeMillis()}",
-                    name = projectName,
-                    mode = mode,
-                    summary = "Generated via ${result.modelUsed} (${files.size} files).",
-                    targetLabel = targetLabel,
-                    modelUsed = result.modelUsed,
-                    createdAt = System.currentTimeMillis(),
-                    files = files,
-                    usedDemoMode = false
-                )
-                val updatedProjects = listOf(project) + _uiState.value.projects
-                repository.saveProjects(updatedProjects)
+            } catch (e: Throwable) {
+                val err = e.message ?: e.javaClass.simpleName
+                appendLog(LogLevel.ERROR, "Build exception: $err")
                 _uiState.update {
                     it.copy(
-                        projects = updatedProjects,
-                        isBuilding = false,
-                        buildProgress = 1f,
-                        buildStatusText = "Completed",
-                        activeModelId = result.modelUsed,
-                        bannerMessage = "Generated '$projectName' (${files.size} files)"
-                    )
-                }
-                appendLog(LogLevel.SUCCESS, "Build succeeded on ${result.modelUsed} with ${files.size} file(s).")
-            } else {
-                val error = result.errorMessage ?: "Generation failed."
-                _uiState.update {
-                    it.copy(
-                        isBuilding = false,
                         buildProgress = 0f,
-                        buildStatusText = "Failed",
-                        bannerMessage = error
+                        buildStatusText = "Error",
+                        bannerMessage = "Build error: $err"
                     )
                 }
-                appendLog(LogLevel.ERROR, "Build failed: $error")
+            } finally {
+                _uiState.update { it.copy(isBuilding = false) }
             }
         }
     }
 
     fun pushProjectToGitHub(project: StudioProject) {
-        if (_uiState.value.isPushingGitHub) return
-        val settings = _uiState.value.settings
+        val snapshot = _uiState.value
+        if (snapshot.isPushingGitHub) return
+        val token = snapshot.settings.githubPat.trim()
+        if (token.isBlank()) {
+            appendLog(LogLevel.WARN, "GitHub PAT is missing. Configure it in Settings.")
+            showBanner("Add GitHub PAT in Settings first")
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update { it.copy(isPushingGitHub = true) }
-            appendLog(LogLevel.API, "Pushing '${project.name}' to GitHub...")
-            val result = GitHubClient.pushProject(
-                token = settings.githubPat,
-                preferredUsername = settings.githubUsername,
-                project = project,
-                onLog = { level, msg -> appendLog(level, msg) }
-            )
-            if (result.success) {
-                appendLog(LogLevel.SUCCESS, result.message)
-            } else {
-                appendLog(LogLevel.ERROR, result.message)
-            }
-            _uiState.update {
-                it.copy(
-                    isPushingGitHub = false,
-                    bannerMessage = result.message
+            try {
+                val result = GitHubClient.pushProject(
+                    token = token,
+                    preferredUsername = snapshot.settings.githubUsername,
+                    project = project,
+                    onLog = { level, msg -> appendLog(level, msg) }
                 )
+                if (result.success) {
+                    appendLog(LogLevel.SUCCESS, result.message)
+                    showBanner(result.message)
+                } else {
+                    appendLog(LogLevel.ERROR, result.message)
+                    showBanner(result.message)
+                }
+            } catch (e: Throwable) {
+                val err = e.message ?: e.javaClass.simpleName
+                appendLog(LogLevel.ERROR, "GitHub push failed: $err")
+                showBanner("GitHub error: $err")
+            } finally {
+                _uiState.update { it.copy(isPushingGitHub = false) }
             }
         }
     }
 
     fun deleteProject(projectId: String) {
-        val current = _uiState.value.projects
-        val target = current.find { it.id == projectId }
-        val updated = current.filterNot { it.id == projectId }
-        repository.saveProjects(updated)
-        _uiState.update {
-            it.copy(
-                projects = updated,
-                bannerMessage = target?.let { p -> "Deleted '${p.name}'" } ?: "Project deleted"
-            )
+        var updatedList: List<StudioProject>? = null
+        var removedName: String? = null
+        _uiState.update { current ->
+            val target = current.projects.find { it.id == projectId }
+            removedName = target?.name
+            val next = current.projects.filterNot { it.id == projectId }
+            updatedList = next
+            current.copy(projects = next)
         }
-        appendLog(LogLevel.INFO, "Deleted project ${target?.name ?: projectId}.")
+        updatedList?.let { repository.saveProjects(it) }
+        if (removedName != null) {
+            appendLog(LogLevel.INFO, "Deleted project '$removedName'.")
+            showBanner("Deleted $removedName")
+        }
     }
 
     fun clearLogs() {
@@ -364,29 +382,185 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun appendLog(level: LogLevel, message: String) {
-        val entry = ConsoleLogEntry(
-            timestamp = timeFormat.format(Date()),
-            level = level,
-            message = message
+        val stamp = synchronized(timeFormat) { timeFormat.format(Date()) }
+        val entry = createConsoleLogEntry(stamp, level, message) ?: return
+        _uiState.update { current ->
+            val updated = (current.logs + entry).takeLast(MAX_LOGS)
+            current.copy(logs = updated)
+        }
+    }
+
+    private fun persistNewProject(project: StudioProject) {
+        var allProjects: List<StudioProject>? = null
+        _uiState.update { current ->
+            val next = listOf(project) + current.projects
+            allProjects = next
+            current.copy(projects = next)
+        }
+        allProjects?.let { repository.saveProjects(it) }
+    }
+
+    private fun buildDemoProject(
+        name: String,
+        mode: BuildMode,
+        targetLabel: String,
+        modelId: String
+    ): StudioProject {
+        val readme = GeneratedFile(
+            path = "README.md",
+            content = "# $name\n\nMode: ${mode.label}\nTarget: $targetLabel\n\nGenerated in offline preview mode by Minx AI Studio. Add a Gemini API key in Settings for full AI multi-file synthesis."
         )
-        _uiState.update {
-            val nextLogs = (it.logs + entry).takeLast(MAX_LOGS)
-            it.copy(logs = nextLogs)
+        val sampleFile = when (mode) {
+            BuildMode.SCRIPT -> GeneratedFile(
+                path = "install.sh",
+                content = "#!/usr/bin/env bash\nset -euo pipefail\necho \"Installing $name ($targetLabel)...\"\n"
+            )
+            BuildMode.APP -> GeneratedFile(
+                path = "app/README_BUILD.md",
+                content = "# $name\n\nAndroid / Mobile project scaffold ($targetLabel).\n"
+            )
+            else -> GeneratedFile(
+                path = "build.config.txt",
+                content = "project=$name\nmode=${mode.name}\ntarget=$targetLabel\n"
+            )
+        }
+        return StudioProject(
+            id = UUID.randomUUID().toString(),
+            name = name,
+            mode = mode,
+            summary = "Offline preview scaffold for $targetLabel",
+            targetLabel = targetLabel,
+            modelUsed = modelId,
+            createdAt = System.currentTimeMillis(),
+            files = listOf(readme, sampleFile),
+            usedDemoMode = true
+        )
+    }
+
+    private fun buildGenerationPrompt(
+        config: BuildConfigState,
+        mode: BuildMode,
+        projectName: String,
+        targetLabel: String
+    ): String {
+        return buildString {
+            appendLine("You are Minx AI Studio. Generate a complete, build-ready project.")
+            appendLine("Project Name: $projectName")
+            appendLine("Mode: ${mode.label} (${mode.subtitle})")
+            appendLine("Target: $targetLabel")
+            appendLine("Configuration: $config")
+            appendLine("Return files in JSON format with a 'files' array of objects containing 'path' and 'content'.")
         }
     }
 
     private fun extractBuildMode(config: BuildConfigState): BuildMode {
-        val raw = config.toString()
-        return BuildMode.entries.firstOrNull { raw.contains("mode=${it.name}") } ?: BuildMode.PLUGIN
+        return try {
+            val field = config.javaClass.declaredFields.firstOrNull {
+                BuildMode::class.java.isAssignableFrom(it.type)
+            }
+            if (field != null) {
+                field.isAccessible = true
+                (field.get(config) as? BuildMode) ?: BuildMode.PLUGIN
+            } else {
+                BuildMode.PLUGIN
+            }
+        } catch (_: Throwable) {
+            BuildMode.PLUGIN
+        }
     }
 
-    private fun extractConfigField(config: BuildConfigState, fieldName: String): String? {
-        val raw = config.toString()
-        val match = Regex("""\b${Regex.escape(fieldName)}=([^,)]*)""").find(raw)
-        return match?.groupValues?.getOrNull(1)?.trim()
+    private fun extractProjectName(config: BuildConfigState, mode: BuildMode): String {
+        val candidates = listOf("projectName", "name", "appName", "pluginName", "modName", "scriptName", "editionName", "title")
+        for (candidate in candidates) {
+            val value = readStringField(config, candidate)
+            if (!value.isNullOrBlank()) return value.trim()
+        }
+        return "Minx ${mode.label} Project"
+    }
+
+    private fun extractTargetLabel(config: BuildConfigState, mode: BuildMode): String {
+        val keys = listOf("platform", "pluginPlatform", "modLoader", "loader", "minecraftVersion", "mcVersion", "javaVersion", "targetPlatform", "appType", "scriptType")
+        val parts = keys.mapNotNull { readStringField(config, it)?.trim()?.takeIf { v -> v.isNotBlank() } }.distinct()
+        return if (parts.isNotEmpty()) parts.joinToString(" • ") else mode.subtitle
+    }
+
+    private fun readStringField(target: Any, fieldName: String): String? {
+        return try {
+            val field = target.javaClass.getDeclaredField(fieldName)
+            field.isAccessible = true
+            field.get(target) as? String
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun createConsoleLogEntry(
+        timestamp: String,
+        level: LogLevel,
+        message: String
+    ): ConsoleLogEntry? {
+        return try {
+            val ctor = ConsoleLogEntry::class.java.declaredConstructors.firstOrNull { c ->
+                !c.isSynthetic && c.parameterTypes.none { it.name == "kotlin.jvm.internal.DefaultConstructorMarker" }
+            } ?: return null
+
+            val params = ctor.parameterTypes
+            val logIndex = params.indexOfFirst { LogLevel::class.java.isAssignableFrom(it) }
+            val stringIndices = params.indices.filter { params[it] == String::class.java }
+            val beforeLog = if (logIndex >= 0) stringIndices.filter { it < logIndex } else emptyList()
+            val afterLog = if (logIndex >= 0) stringIndices.filter { it > logIndex } else stringIndices
+
+            val args = arrayOfNulls<Any?>(params.size)
+            params.forEachIndexed { idx, type ->
+                when {
+                    LogLevel::class.java.isAssignableFrom(type) -> args[idx] = level
+                    type == Long::class.javaPrimitiveType || type == Long::class.javaObjectType -> args[idx] = System.currentTimeMillis()
+                    type == Int::class.javaPrimitiveType || type == Int::class.javaObjectType -> args[idx] = 0
+                    type == Boolean::class.javaPrimitiveType || type == Boolean::class.javaObjectType -> args[idx] = false
+                    type == String::class.java -> args[idx] = ""
+                }
+            }
+
+            when {
+                beforeLog.size >= 2 -> {
+                    args[beforeLog[0]] = UUID.randomUUID().toString()
+                    args[beforeLog[1]] = timestamp
+                    if (afterLog.isNotEmpty()) args[afterLog[0]] = message
+                }
+                beforeLog.size == 1 && afterLog.size >= 2 -> {
+                    args[beforeLog[0]] = timestamp
+                    args[afterLog[0]] = message
+                    args[afterLog[1]] = UUID.randomUUID().toString()
+                }
+                beforeLog.size == 1 && afterLog.size == 1 -> {
+                    args[beforeLog[0]] = timestamp
+                    args[afterLog[0]] = message
+                }
+                beforeLog.isEmpty() && afterLog.size >= 3 -> {
+                    args[afterLog[0]] = timestamp
+                    args[afterLog[1]] = message
+                    args[afterLog[2]] = UUID.randomUUID().toString()
+                }
+                beforeLog.isEmpty() && afterLog.size == 2 -> {
+                    args[afterLog[0]] = timestamp
+                    args[afterLog[1]] = message
+                }
+                afterLog.size == 1 -> {
+                    args[afterLog[0]] = message
+                }
+                beforeLog.size == 1 -> {
+                    args[beforeLog[0]] = message
+                }
+            }
+
+            ctor.isAccessible = true
+            ctor.newInstance(*args) as? ConsoleLogEntry
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     companion object {
-        private const val MAX_LOGS = 300
+        private const val MAX_LOGS = 500
     }
 }
