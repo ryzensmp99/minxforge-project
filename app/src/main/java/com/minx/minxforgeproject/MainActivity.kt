@@ -98,43 +98,56 @@ private fun MinxStudioScaffold(viewModel: StudioViewModel) {
 
     LiquidBackground {
         Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
             containerColor = Color.Transparent,
             snackbarHost = {
                 SnackbarHost(hostState = snackbarHostState) { data ->
                     Snackbar(
-                        snackbarData = data,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         containerColor = palette.glassElevated,
                         contentColor = palette.textPrimary,
-                        shape = RoundedCornerShape(14.dp)
-                    )
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text(
+                            text = data.visuals.message,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             },
             bottomBar = {
                 Box(
                     modifier = Modifier
                         .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(palette.glassElevated)
+                        .border(
+                            width = 1.dp,
+                            color = palette.accent.copy(alpha = 0.25f),
+                            shape = RoundedCornerShape(24.dp)
+                        )
                 ) {
                     NavigationBar(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(palette.glassElevated.copy(alpha = 0.90f))
-                            .border(
-                                1.dp,
-                                palette.accent.copy(alpha = 0.35f),
-                                RoundedCornerShape(22.dp)
-                            ),
                         containerColor = Color.Transparent,
                         tonalElevation = 0.dp
                     ) {
-                        val items = listOf(
-                            Triple(StudioTab.BUILD, Icons.Default.Build, "Build"),
-                            Triple(StudioTab.PROJECTS, Icons.Default.Folder, "Projects"),
-                            Triple(StudioTab.LIVE, Icons.Default.Terminal, "Live"),
-                            Triple(StudioTab.SETTINGS, Icons.Default.Settings, "Settings")
-                        )
-                        items.forEach { (tab, icon, label) ->
+                        StudioTab.entries.forEach { tab ->
                             val selected = uiState.selectedTab == tab
+                            val icon = when (tab.ordinal) {
+                                0 -> Icons.Filled.Build
+                                1 -> Icons.Filled.Folder
+                                2 -> Icons.Filled.Terminal
+                                else -> Icons.Filled.Settings
+                            }
+                            val label = when (tab.ordinal) {
+                                0 -> "Build"
+                                1 -> "Projects"
+                                2 -> "Console"
+                                else -> "Settings"
+                            }
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
@@ -166,51 +179,55 @@ private fun MinxStudioScaffold(viewModel: StudioViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
                     .padding(innerPadding)
             ) {
                 AnimatedContent(
                     targetState = uiState.selectedTab,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "tab_transition",
-                    modifier = Modifier.fillMaxSize()
+                    label = "studio_tab_content"
                 ) { tab ->
-                    when (tab) {
-                        StudioTab.BUILD -> BuildScreen(
+                    when (tab.ordinal) {
+                        0 -> BuildScreen(
                             buildConfig = uiState.buildConfig,
                             settings = uiState.settings,
                             activeModelId = uiState.activeModelId,
                             isBuilding = uiState.isBuilding,
-                            onUpdateConfig = viewModel::updateBuildConfig,
-                            onUpdateSettings = viewModel::updateSettings,
-                            onBuildClick = viewModel::startBuild
+                            onUpdateConfig = { transform -> viewModel.updateBuildConfig(transform) },
+                            onUpdateSettings = { transform -> viewModel.updateSettings(transform = transform) },
+                            onBuildClick = { viewModel.startBuild() }
                         )
-                        StudioTab.PROJECTS -> ProjectsScreen(
+                        1 -> ProjectsScreen(
                             projects = uiState.projects,
                             isPushingGitHub = uiState.isPushingGitHub,
                             hasGitHubPat = uiState.settings.githubPat.isNotBlank(),
-                            onPushGitHub = viewModel::pushProjectToGitHub,
-                            onDeleteProject = viewModel::deleteProject,
-                            onCopyFeedback = { msg -> viewModel.appendLog(LogLevel.INFO, msg) }
+                            onPushGitHub = { project -> viewModel.pushProjectToGitHub(project) },
+                            onDeleteProject = { projectId -> viewModel.deleteProject(projectId) },
+                            onCopyFeedback = { message ->
+                                viewModel.appendLog(LogLevel.INFO, message)
+                                viewModel.showBanner(message)
+                            }
                         )
-                        StudioTab.LIVE -> LiveConsoleScreen(
+                        2 -> LiveConsoleScreen(
                             logs = uiState.logs,
                             activeModelId = uiState.activeModelId,
                             smartFallbackEnabled = uiState.settings.smartFallbackEnabled,
                             isBuilding = uiState.isBuilding,
                             buildProgress = uiState.buildProgress,
                             buildStatusText = uiState.buildStatusText,
-                            onClearLogs = viewModel::clearLogs,
-                            onCopyFeedback = { msg -> viewModel.appendLog(LogLevel.INFO, msg) }
+                            onClearLogs = { viewModel.clearLogs() },
+                            onCopyFeedback = { message ->
+                                viewModel.appendLog(LogLevel.INFO, message)
+                                viewModel.showBanner(message)
+                            }
                         )
-                        StudioTab.SETTINGS -> SettingsScreen(
+                        else -> SettingsScreen(
                             settings = uiState.settings,
                             isTestingKey = uiState.isTestingKey,
-                            onUpdateSettings = viewModel::updateSettings,
-                            onApplyPreset = viewModel::applyThemePreset,
-                            onSaveClick = viewModel::saveSettingsExplicitly,
-                            onTestGeminiClick = viewModel::testGeminiConnection,
-                            onResetClick = viewModel::resetSettingsToDefault
+                            onUpdateSettings = { transform -> viewModel.updateSettings(transform = transform) },
+                            onApplyPreset = { preset -> viewModel.applyThemePreset(preset) },
+                            onSaveClick = { viewModel.saveSettingsExplicitly() },
+                            onTestGeminiClick = { viewModel.testGeminiConnection() },
+                            onResetClick = { viewModel.resetSettingsToDefault() }
                         )
                     }
                 }
