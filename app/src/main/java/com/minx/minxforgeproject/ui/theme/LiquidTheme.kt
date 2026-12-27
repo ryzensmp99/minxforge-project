@@ -7,6 +7,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -62,18 +63,18 @@ fun MinxLiquidTheme(
         StudioSoundEngine.ensureLoaded(context)
     }
 
-    val animationSettings = StudioThemeState.animationSettings
+    val animationSettings by remember { derivedStateOf { StudioThemeState.animationSettings } }
     val transitionDuration = animationSettings.uiTransitionSpeed.durationMillis
     val preset = remember(settings.themePresetId) {
         StudioThemeCatalog.findPreset(settings.themePresetId)
     }
 
-    val targetBgTop = Color(preset.bgTop)
-    val targetBgMid = Color(preset.bgMid)
-    val targetBgBottom = Color(preset.bgBottom)
-    val targetAccent = Color(settings.accentColorHex)
-    val targetButtonColor = Color(settings.liquidButtonColorHex)
-    val targetSecondaryGlow = Color(preset.glowSecondary)
+    val targetBgTop = remember(preset) { Color(preset.bgTop) }
+    val targetBgMid = remember(preset) { Color(preset.bgMid) }
+    val targetBgBottom = remember(preset) { Color(preset.bgBottom) }
+    val targetAccent = remember(settings.accentColorHex) { Color(settings.accentColorHex) }
+    val targetButtonColor = remember(settings.liquidButtonColorHex) { Color(settings.liquidButtonColorHex) }
+    val targetSecondaryGlow = remember(preset) { Color(preset.glowSecondary) }
 
     val bgTop by animateColorAsState(
         targetValue = targetBgTop,
@@ -134,19 +135,24 @@ fun MinxLiquidTheme(
     val colorScheme = remember(palette) {
         darkColorScheme(
             primary = palette.accent,
+            onPrimary = contrastOnColor(palette.accent),
             secondary = palette.liquidButton,
+            onSecondary = contrastOnColor(palette.liquidButton),
             tertiary = palette.glowSecondary,
             background = palette.bgTop,
-            surface = palette.bgMid,
-            onPrimary = contrastOnColor(palette.accent),
-            onSecondary = contrastOnColor(palette.liquidButton),
             onBackground = palette.textPrimary,
+            surface = palette.bgMid,
             onSurface = palette.textPrimary,
+            surfaceVariant = palette.glassElevated,
+            onSurfaceVariant = palette.textSecondary,
             error = palette.error
         )
     }
 
-    CompositionLocalProvider(LocalLiquidPalette provides palette) {
+    CompositionLocalProvider(
+        LocalLiquidPalette provides palette,
+        LocalStudioAnimationSettings provides animationSettings
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             content = content
