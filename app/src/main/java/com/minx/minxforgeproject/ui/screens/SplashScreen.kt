@@ -98,17 +98,16 @@ fun SplashScreen(onFinished: () -> Unit) {
                             Brush.radialGradient(
                                 colors = listOf(
                                     palette.accent.copy(alpha = 0.28f),
-                                    palette.liquidButton.copy(alpha = 0.14f),
+                                    palette.glowSecondary.copy(alpha = 0.12f),
                                     Color.Transparent
                                 )
                             )
                         )
                 )
-
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = visible,
-                    enter = fadeIn(tween(550)) + scaleIn(tween(650), initialScale = 0.8f),
-                    exit = fadeOut(tween(250))
+                    enter = fadeIn(tween(500)) + scaleIn(initialScale = 0.7f, animationSpec = tween(650)),
+                    exit = fadeOut(tween(260))
                 ) {
                     Box(
                         modifier = Modifier
@@ -117,31 +116,40 @@ fun SplashScreen(onFinished: () -> Unit) {
                             .clip(RoundedCornerShape(28.dp))
                             .background(
                                 Brush.linearGradient(
-                                    colors = listOf(palette.liquidButton, palette.accent)
+                                    colors = listOf(
+                                        palette.glassElevated,
+                                        palette.glassSurface
+                                    )
                                 )
                             )
                             .border(
-                                1.5.dp,
-                                Color.White.copy(alpha = 0.55f),
-                                RoundedCornerShape(28.dp)
+                                width = 1.5.dp,
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        palette.accent.copy(alpha = 0.9f),
+                                        palette.glowSecondary.copy(alpha = 0.75f)
+                                    )
+                                ),
+                                shape = RoundedCornerShape(28.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.AutoAwesome,
                             contentDescription = "Minx AI Studio Logo",
-                            tint = Color(0xFF04101A),
-                            modifier = Modifier.size(46.dp)
+                            tint = palette.accent,
+                            modifier = Modifier.size(44.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(26.dp))
 
             AnimatedVisibility(
                 visible = visible,
-                enter = fadeIn(tween(650, delayMillis = 120))
+                enter = fadeIn(tween(650)) + scaleIn(initialScale = 0.92f, animationSpec = tween(650)),
+                exit = fadeOut(tween(260))
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -149,14 +157,15 @@ fun SplashScreen(onFinished: () -> Unit) {
                         color = palette.textPrimary,
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp
+                        letterSpacing = 0.5.sp
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Liquid Engine • Smart Gemini Fallback",
-                        color = palette.accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        text = "Liquid Forge Engine",
+                        color = palette.accent.copy(alpha = 0.85f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 1.4.sp
                     )
                 }
             }
