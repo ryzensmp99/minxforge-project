@@ -24,8 +24,64 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.minx.minxforgeproject.engine.MinxForgeConfigStore
+import com.minx.minxforgeproject.model.ConsoleLogEntry
 import com.minx.minxforgeproject.model.LiquidThemePreset
+import com.minx.minxforgeproject.model.StudioProject
+import com.minx.minxforgeproject.model.StudioSettings
 import com.minx.minxforgeproject.ui.theme.LocalLiquidPalette
+import com.minx.minxforgeproject.viewmodel.StudioViewModel
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.StateFlow
+
+data class StudioUiStateCompat(
+    val settings: StudioSettings = StudioSettings(),
+    val isBuilding: Boolean = false,
+    val buildProgress: Float = 0f,
+    val buildStatusText: String = "Idle",
+    val buildStatus: String = "Idle",
+    val activeModelId: String = MinxForgeConfigStore.DEFAULT_MODEL_ID,
+    val activeModel: String = MinxForgeConfigStore.DEFAULT_MODEL_ID,
+    val projects: List<StudioProject> = emptyList(),
+    val logs: List<ConsoleLogEntry> = emptyList(),
+    val currentProject: StudioProject? = null,
+    val isTestingConnection: Boolean = false,
+    val isTestingGemini: Boolean = false,
+    val connectionStatus: String = "",
+    val connectionTestMessage: String? = null,
+    val geminiPingMessage: String? = null,
+    val isConnected: Boolean? = null
+)
+
+private class SettingsUiStateFlow(
+    private val viewModel: StudioViewModel
+) : StateFlow<StudioUiStateCompat> {
+    override val replayCache: List<StudioUiStateCompat>
+        get() = listOf(value)
+
+    override val value: StudioUiStateCompat
+        get() = StudioUiStateCompat(
+            settings = viewModel.settings.value,
+            isBuilding = viewModel.isBuilding.value,
+            buildProgress = viewModel.buildProgress.value,
+            buildStatusText = viewModel.buildStatusText.value,
+            buildStatus = viewModel.buildStatusText.value,
+            activeModelId = viewModel.activeModelId.value,
+            activeModel = viewModel.activeModelId.value,
+            projects = viewModel.projects.value,
+            logs = viewModel.logs.value,
+            currentProject = viewModel.currentProject.value
+        )
+
+    override suspend fun collect(collector: FlowCollector<StudioUiStateCompat>): Nothing {
+        viewModel.settings.collect {
+            collector.emit(value)
+        }
+    }
+}
+
+val StudioViewModel.uiState: StateFlow<StudioUiStateCompat>
+    get() = SettingsUiStateFlow(this)
 
 @Composable
 fun ThemePresetCard(
