@@ -1,6 +1,5 @@
 package com.minx.minxforgeproject.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -9,12 +8,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,7 +53,10 @@ import com.minx.minxforgeproject.ui.theme.StudioThemeState
 import kotlinx.coroutines.delay
 
 @Composable
-fun SplashScreen(onFinished: () -> Unit) {
+fun SplashScreen(
+    replayKey: Int = 0,
+    onFinished: () -> Unit
+) {
     val context = LocalContext.current
     val palette = LocalLiquidPalette.current
 
@@ -69,158 +70,168 @@ fun SplashScreen(onFinished: () -> Unit) {
     val logoStyle = animationSettings.logoAnimationStyle
     val orbsEnabled = animationSettings.animatedLiquidOrbs
 
-    var visible by remember { mutableStateOf(false) }
-    var exitFade by remember { mutableStateOf(false) }
-
-    val logoScale by animateFloatAsState(
-        targetValue = if (visible) 1f else if (logoStyle == LogoAnimationStyle.NONE) 1f else 0.72f,
-        animationSpec = tween(
-            durationMillis = if (logoStyle == LogoAnimationStyle.NONE) 120 else 650,
-            easing = FastOutSlowInEasing
-        ),
-        label = "splash_scale"
-    )
+    var entered by remember(replayKey) { mutableStateOf(false) }
+    var exiting by remember(replayKey) { mutableStateOf(false) }
 
     val rootAlpha by animateFloatAsState(
-        targetValue = if (exitFade) 0f else 1f,
+        targetValue = if (exiting) 0f else 1f,
         animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-        label = "splash_exit_alpha"
+        label = "splash_root_alpha"
     )
 
-    val infinite = rememberInfiniteTransition(label = "splash_infinite")
+    val logoScale by animateFloatAsState(
+        targetValue = when {
+            exiting -> if (logoStyle == LogoAnimationStyle.NONE) 1f else 1.08f
+            entered -> 1f
+            logoStyle == LogoAnimationStyle.NONE -> 1f
+            else -> 0.70f
+        },
+        animationSpec = tween(
+            durationMillis = if (logoStyle == LogoAnimationStyle.NONE) 120 else 560,
+            easing = FastOutSlowInEasing
+        ),
+        label = "splash_logo_scale"
+    )
 
-    val pulseScale by infinite.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.16f,
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (entered && !exiting) 1f else 0f,
+        animationSpec = tween(durationMillis = if (exiting) 240 else 440, easing = FastOutSlowInEasing),
+        label = "splash_title_alpha"
+    )
+
+    val infinite = rememberInfiniteTransition(label = "splash_fx")
+    val pulseState = infinite.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.18f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "pulse_scale"
+        label = "splash_pulse"
     )
-
-    val spinAngle by infinite.animateFloat(
+    val spinState = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "spin_angle"
+        label = "splash_spin"
     )
-
-    val waveProgress by infinite.animateFloat(
+    val waveState = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1300, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "wave_progress"
+        label = "splash_wave"
     )
 
-    val orbDrift by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "orb_drift"
-    )
+    LaunchedEffect(replayKey) {
+        entered = true
+        StudioSoundEngine.playStartupChime(context)
+        val holdMs = if (logoStyle == LogoAnimationStyle.NONE) 460L else 1180L
+        delay(holdMs)
+        exiting = true
+        delay(340L)
+        onFinished()
+    }
 
     val bgGradient = remember(palette.bgTop, palette.bgMid, palette.bgBottom) {
         Brush.verticalGradient(listOf(palette.bgTop, palette.bgMid, palette.bgBottom))
     }
-
-    val spinBrush = remember(palette.accent, palette.liquidButton, palette.glowSecondary) {
-        Brush.sweepGradient(
-            colors = listOf(
-                Color.Transparent,
-                palette.accent,
-                palette.glowSecondary,
-                palette.liquidButton,
-                Color.Transparent
-            )
-        )
+    val emblemGradient = remember(palette.accent, palette.liquidButton) {
+        Brush.linearGradient(listOf(palette.accent, palette.liquidButton))
     }
-
-    LaunchedEffect(Unit) {
-        visible = true
-        StudioSoundEngine.playStartupChime(context)
-        val holdDuration = if (logoStyle == LogoAnimationStyle.NONE) 900L else 1200L
-        delay(holdDuration)
-        exitFade = true
-        delay(320L)
-        onFinished()
-    }
+    val haloColor = remember(palette.accent) { palette.accent.copy(alpha = 0.30f) }
+    val secondaryHaloColor = remember(palette.liquidButton) { palette.liquidButton.copy(alpha = 0.25f) }
+    val consumeInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = rootAlpha }
             .background(bgGradient)
+            .clickable(
+                interactionSource = consumeInteraction,
+                indication = null,
+                onClick = {}
+            ),
+        contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val driftFactor = if (orbsEnabled) orbDrift else 0.5f
-            val topCenter = Offset(w * (0.22f + driftFactor * 0.14f), h * (0.20f + driftFactor * 0.06f))
-            val bottomCenter = Offset(w * (0.78f - driftFactor * 0.12f), h * (0.78f - driftFactor * 0.08f))
-
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.accent.copy(alpha = 0.20f * palette.glowIntensity),
-                        Color.Transparent
+        if (orbsEnabled) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = pulseState.value
+                        scaleX = 0.96f + ((p - 0.88f) * 0.25f)
+                        scaleY = 0.96f + ((p - 0.88f) * 0.25f)
+                    }
+            ) {
+                val r1 = size.minDimension * 0.58f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(haloColor, Color.Transparent),
+                        center = Offset(size.width * 0.28f, size.height * 0.32f),
+                        radius = r1
                     ),
-                    center = topCenter,
-                    radius = w * 0.55f
-                ),
-                radius = w * 0.55f,
-                center = topCenter
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.liquidButton.copy(alpha = 0.20f * palette.glowIntensity),
-                        Color.Transparent
+                    radius = r1,
+                    center = Offset(size.width * 0.28f, size.height * 0.32f)
+                )
+                val r2 = size.minDimension * 0.62f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(secondaryHaloColor, Color.Transparent),
+                        center = Offset(size.width * 0.74f, size.height * 0.68f),
+                        radius = r2
                     ),
-                    center = bottomCenter,
-                    radius = w * 0.60f
-                ),
-                radius = w * 0.60f,
-                center = bottomCenter
-            )
+                    radius = r2,
+                    center = Offset(size.width * 0.74f, size.height * 0.68f)
+                )
+            }
         }
 
         Column(
-            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier.graphicsLayer {
+                scaleX = logoScale
+                scaleY = logoScale
+            }
         ) {
             Box(
-                modifier = Modifier.size(164.dp),
+                modifier = Modifier.size(156.dp),
                 contentAlignment = Alignment.Center
             ) {
                 when (logoStyle) {
                     LogoAnimationStyle.PULSE -> {
                         Canvas(
                             modifier = Modifier
-                                .size(152.dp)
+                                .fillMaxSize()
                                 .graphicsLayer {
-                                    scaleX = pulseScale
-                                    scaleY = pulseScale
+                                    val s = pulseState.value
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = 1.28f - (s * 0.62f)
                                 }
                         ) {
+                            val maxR = size.minDimension / 2f
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        palette.accent.copy(alpha = 0.34f * palette.glowIntensity),
-                                        palette.glowSecondary.copy(alpha = 0.14f * palette.glowIntensity),
+                                        palette.accent.copy(alpha = 0.55f),
+                                        palette.liquidButton.copy(alpha = 0.22f),
                                         Color.Transparent
                                     )
-                                )
+                                ),
+                                radius = maxR
+                            )
+                            drawCircle(
+                                color = palette.accent.copy(alpha = 0.65f),
+                                radius = maxR * 0.72f,
+                                style = Stroke(width = 3.dp.toPx())
                             )
                         }
                     }
@@ -228,109 +239,124 @@ fun SplashScreen(onFinished: () -> Unit) {
                     LogoAnimationStyle.SPIN_GLOW -> {
                         Canvas(
                             modifier = Modifier
-                                .size(144.dp)
-                                .graphicsLayer { rotationZ = spinAngle }
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    rotationZ = spinState.value
+                                }
                         ) {
-                            val strokePx = 6.dp.toPx()
+                            val strokePx = 5.dp.toPx()
+                            val sweepBrush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    palette.liquidButton.copy(alpha = 0.45f),
+                                    palette.accent,
+                                    Color.White.copy(alpha = 0.90f),
+                                    Color.Transparent
+                                )
+                            )
                             drawCircle(
-                                brush = spinBrush,
+                                brush = sweepBrush,
+                                radius = (size.minDimension / 2f) - strokePx,
                                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        palette.accent.copy(alpha = 0.28f),
+                                        Color.Transparent
+                                    )
+                                ),
+                                radius = size.minDimension * 0.48f
                             )
                         }
                     }
 
                     LogoAnimationStyle.LIQUID_WAVE -> {
-                        Canvas(modifier = Modifier.size(164.dp)) {
-                            val maxR = size.minDimension * 0.48f
-                            val baseR = size.minDimension * 0.28f
-                            for (waveIdx in 0..2) {
-                                val p = (waveProgress + waveIdx * 0.33f) % 1f
-                                val r = baseR + (maxR - baseR) * p
-                                val alpha = (1f - p) * 0.55f * palette.glowIntensity
-                                val strokeColor = if (waveIdx % 2 == 0) palette.accent else palette.liquidButton
-                                drawCircle(
-                                    color = strokeColor.copy(alpha = alpha),
-                                    radius = r,
-                                    style = Stroke(width = 3.dp.toPx())
-                                )
-                            }
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { }
+                        ) {
+                            val w1 = waveState.value
+                            val w2 = (w1 + 0.5f) % 1f
+                            val maxR = size.minDimension / 2f
+                            val minR = maxR * 0.44f
+
+                            val r1 = minR + (maxR - minR) * w1
+                            drawCircle(
+                                color = palette.accent.copy(alpha = (1f - w1) * 0.75f),
+                                radius = r1,
+                                style = Stroke(width = (4.dp.toPx()) * (1f - w1 * 0.45f))
+                            )
+
+                            val r2 = minR + (maxR - minR) * w2
+                            drawCircle(
+                                color = palette.liquidButton.copy(alpha = (1f - w2) * 0.65f),
+                                radius = r2,
+                                style = Stroke(width = (3.5.dp.toPx()) * (1f - w2 * 0.45f))
+                            )
+
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        palette.accent.copy(alpha = 0.30f),
+                                        Color.Transparent
+                                    )
+                                ),
+                                radius = maxR * 0.72f
+                            )
                         }
                     }
 
                     LogoAnimationStyle.NONE -> {
                         Box(
                             modifier = Modifier
-                                .size(126.dp)
+                                .size(116.dp)
                                 .clip(CircleShape)
-                                .background(palette.accent.copy(alpha = 0.12f * palette.glowIntensity))
+                                .background(palette.accent.copy(alpha = 0.14f))
+                                .border(1.5.dp, palette.accent.copy(alpha = 0.45f), CircleShape)
                         )
                     }
                 }
 
-                AnimatedVisibility(
-                    visible = visible,
-                    enter = fadeIn(tween(420)) + scaleIn(
-                        initialScale = if (logoStyle == LogoAnimationStyle.NONE) 0.96f else 0.72f,
-                        animationSpec = tween(550, easing = FastOutSlowInEasing)
-                    ),
-                    exit = fadeOut(tween(240))
+                Box(
+                    modifier = Modifier
+                        .size(86.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(emblemGradient)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.42f), RoundedCornerShape(26.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(92.dp)
-                            .graphicsLayer {
-                                scaleX = logoScale
-                                scaleY = logoScale
-                            }
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        palette.glassElevated,
-                                        palette.accent.copy(alpha = 0.26f)
-                                    )
-                                )
-                            )
-                            .border(
-                                width = 1.5.dp,
-                                color = palette.accent.copy(alpha = 0.75f),
-                                shape = RoundedCornerShape(26.dp)
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = "Minx AI Studio",
-                            tint = palette.accent,
-                            modifier = Modifier.size(44.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = "Minx AI Studio Logo",
+                        tint = Color.White,
+                        modifier = Modifier.size(44.dp)
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            AnimatedVisibility(
-                visible = visible,
-                enter = fadeIn(tween(500, delayMillis = 120)),
-                exit = fadeOut(tween(220))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer { alpha = titleAlpha }
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "Minx AI Studio",
-                        color = palette.textPrimary,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Liquid Glass Forge • Gemini Synthesis",
-                        color = palette.textSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+                Text(
+                    text = "MINX AI STUDIO",
+                    color = palette.textPrimary,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 2.6.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Liquid Forge Engine",
+                    color = palette.accent.copy(alpha = 0.90f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.2.sp
+                )
             }
         }
     }
