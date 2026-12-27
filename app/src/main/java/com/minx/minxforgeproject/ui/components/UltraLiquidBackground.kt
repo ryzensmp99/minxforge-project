@@ -23,6 +23,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import com.minx.minxforgeproject.ui.theme.LocalLiquidPalette
 import com.minx.minxforgeproject.ui.theme.StudioThemeState
 
+private fun safeGlowAlpha(rawGlow: Float, weight: Float): Float {
+    val clamped = rawGlow.coerceIn(0.2f, 1.0f)
+    return ((0.16f + clamped * 0.68f) * weight).coerceIn(0.08f, 0.82f)
+}
+
 @Composable
 fun UltraLiquidBackground(
     modifier: Modifier = Modifier,
@@ -96,17 +101,12 @@ private fun AnimatedLiquidOrbsLayer(
         label = "orb_drift_c"
     )
 
-    val orbAccentColor = remember(accent) { accent.copy(alpha = 0.24f) }
-    val orbButtonColor = remember(buttonColor) { buttonColor.copy(alpha = 0.22f) }
-    val orbSecondaryColor = remember(secondaryGlow) { secondaryGlow.copy(alpha = 0.14f) }
+    val orbAccentColor = remember(accent) { accent.copy(alpha = 0.28f) }
+    val orbButtonColor = remember(buttonColor) { buttonColor.copy(alpha = 0.24f) }
+    val orbSecondaryColor = remember(secondaryGlow) { secondaryGlow.copy(alpha = 0.16f) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                alpha = glowIntensityProvider().coerceIn(0.2f, 1.0f).times(0.88f).coerceIn(0.18f, 0.88f)
-            }
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Orb 1: top-left accent glow (glow alpha read strictly inside graphicsLayer for 60 FPS)
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -114,6 +114,7 @@ private fun AnimatedLiquidOrbsLayer(
                     val d = driftA.value
                     translationX = (d - 0.5f) * 140f
                     translationY = (d - 0.5f) * 90f
+                    alpha = safeGlowAlpha(glowIntensityProvider(), weight = 1.0f)
                 }
         ) {
             val r1 = size.minDimension * 0.72f
@@ -129,17 +130,19 @@ private fun AnimatedLiquidOrbsLayer(
             )
         }
 
+        // Orb 2: bottom-right liquid button glow
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val d = driftB.value
                     translationX = (0.5f - d) * 130f
-                    translationY = (d - 0.5f) * 110f
+                    translationY = (0.5f - d) * 110f
+                    alpha = safeGlowAlpha(glowIntensityProvider(), weight = 0.96f)
                 }
         ) {
-            val r2 = size.minDimension * 0.76f
-            val c2 = Offset(size.width * 0.84f, size.height * 0.76f)
+            val r2 = size.minDimension * 0.78f
+            val c2 = Offset(size.width * 0.84f, size.height * 0.82f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(orbButtonColor, Color.Transparent),
@@ -151,17 +154,19 @@ private fun AnimatedLiquidOrbsLayer(
             )
         }
 
+        // Orb 3: mid-right secondary shimmer
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val d = driftC.value
-                    translationX = (d - 0.5f) * 95f
-                    translationY = (0.5f - d) * 75f
+                    translationX = (d - 0.5f) * 100f
+                    translationY = (0.5f - d) * 140f
+                    alpha = safeGlowAlpha(glowIntensityProvider(), weight = 0.84f)
                 }
         ) {
-            val r3 = size.minDimension * 0.58f
-            val c3 = Offset(size.width * 0.78f, size.height * 0.24f)
+            val r3 = size.minDimension * 0.62f
+            val c3 = Offset(size.width * 0.72f, size.height * 0.36f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(orbSecondaryColor, Color.Transparent),
@@ -182,18 +187,18 @@ private fun StaticLiquidOrbsLayer(
     secondaryGlow: Color,
     glowIntensityProvider: () -> Float
 ) {
-    val orbAccentColor = remember(accent) { accent.copy(alpha = 0.22f) }
-    val orbButtonColor = remember(buttonColor) { buttonColor.copy(alpha = 0.20f) }
-    val orbSecondaryColor = remember(secondaryGlow) { secondaryGlow.copy(alpha = 0.12f) }
+    val orbAccentColor = remember(accent) { accent.copy(alpha = 0.28f) }
+    val orbButtonColor = remember(buttonColor) { buttonColor.copy(alpha = 0.24f) }
+    val orbSecondaryColor = remember(secondaryGlow) { secondaryGlow.copy(alpha = 0.16f) }
 
     Canvas(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                alpha = glowIntensityProvider().coerceIn(0.2f, 1.0f).times(0.84f).coerceIn(0.16f, 0.84f)
+                alpha = safeGlowAlpha(glowIntensityProvider(), weight = 1.0f)
             }
     ) {
-        val r1 = size.minDimension * 0.70f
+        val r1 = size.minDimension * 0.72f
         val c1 = Offset(size.width * 0.20f, size.height * 0.16f)
         drawCircle(
             brush = Brush.radialGradient(
@@ -205,8 +210,8 @@ private fun StaticLiquidOrbsLayer(
             center = c1
         )
 
-        val r2 = size.minDimension * 0.74f
-        val c2 = Offset(size.width * 0.84f, size.height * 0.78f)
+        val r2 = size.minDimension * 0.78f
+        val c2 = Offset(size.width * 0.84f, size.height * 0.82f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(orbButtonColor, Color.Transparent),
@@ -217,8 +222,8 @@ private fun StaticLiquidOrbsLayer(
             center = c2
         )
 
-        val r3 = size.minDimension * 0.52f
-        val c3 = Offset(size.width * 0.76f, size.height * 0.24f)
+        val r3 = size.minDimension * 0.62f
+        val c3 = Offset(size.width * 0.72f, size.height * 0.36f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(orbSecondaryColor, Color.Transparent),
