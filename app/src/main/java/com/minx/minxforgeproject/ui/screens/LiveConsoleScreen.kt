@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,10 +47,12 @@ import androidx.compose.ui.unit.sp
 import com.minx.minxforgeproject.model.ConsoleLogEntry
 import com.minx.minxforgeproject.model.LogLevel
 import com.minx.minxforgeproject.ui.components.GlassCard
-import com.minx.minxforgeproject.ui.components.GlassSectionHeader
 import com.minx.minxforgeproject.ui.components.LiquidSelectableChip
 import com.minx.minxforgeproject.ui.components.StatusPill
 import com.minx.minxforgeproject.ui.theme.LocalLiquidPalette
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun LiveConsoleScreen(
@@ -98,56 +101,79 @@ fun LiveConsoleScreen(
                     fontSize = 21.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = "Real-time build stream & model fallback trace",
-                    color = palette.textSecondary,
-                    fontSize = 12.sp
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusPill(
+                        text = activeModelId,
+                        color = palette.accent
+                    )
+                    if (smartFallbackEnabled) {
+                        StatusPill(
+                            text = "Auto-Fallback",
+                            color = Color(0xFF00E676)
+                        )
+                    }
+                }
             }
-            Row {
+
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconButton(onClick = {
-                    val allText = visibleLogs.joinToString("\n") { "[${it.timestamp}] [${it.level.label}] ${it.message}" }
-                    clipboard.setText(AnnotatedString(allText))
-                    onCopyFeedback("Copied ${visibleLogs.size} log line(s)")
+                    val fullLog = logs.joinToString("\n") { entry ->
+                        val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(entry.timestamp))
+                        "[$ts] [${entry.level.name}] ${entry.message}"
+                    }
+                    clipboard.setText(AnnotatedString(fullLog))
+                    onCopyFeedback("Console logs copied to clipboard")
                 }) {
                     Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Copy logs",
-                        tint = palette.accent
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = "Copy Logs",
+                        tint = palette.textSecondary
                     )
                 }
+
                 IconButton(onClick = onClearLogs) {
                     Icon(
-                        imageVector = Icons.Default.ClearAll,
-                        contentDescription = "Clear console",
+                        imageVector = Icons.Filled.ClearAll,
+                        contentDescription = "Clear Logs",
                         tint = palette.textSecondary
                     )
                 }
             }
         }
 
-        GlassCard {
-            GlassSectionHeader(
-                title = buildStatusText,
-                subtitle = "Active model: $activeModelId",
-                icon = Icons.Default.Bolt,
-                trailing = {
-                    StatusPill(
-                        text = if (isBuilding) "RUNNING" else if (smartFallbackEnabled) "FALLBACK ON" else "READY",
-                        color = if (isBuilding) palette.accent else if (smartFallbackEnabled) palette.success else palette.warning
+        if (isBuilding) {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = buildStatusText.ifBlank { "Synthesizing Workspace..." },
+                            color = palette.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${(buildProgress * 100).toInt()}%民",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { buildProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = palette.accent,
+                        trackColor = palette.glassElevated
                     )
                 }
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { buildProgress.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                color = palette.accent,
-                trackColor = Color.White.copy(alpha = 0.12f)
-            )
+            }
         }
 
         Row(
@@ -157,86 +183,115 @@ fun LiveConsoleScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LiquidSelectableChip(
-                label = "All",
+                label = "ALL (${logs.size})",
                 selected = filterLevel == null,
                 onClick = { filterLevel = null }
             )
             LogLevel.entries.forEach { level ->
-                LiquidSelectableChip(
-                    label = level.label,
-                    selected = filterLevel == level,
-                    onClick = { filterLevel = level }
-                )
+                val count = logs.count { it.level == level }
+                if (count > 0) {
+                    LiquidSelectableChip(
+                        label = "${level.name} ($count)",
+                        selected = filterLevel == level,
+                        onClick = { filterLevel = level }
+                    )
+                }
             }
         }
 
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
                 .weight(1f)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xD903060E))
-                .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                .padding(12.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF040711))
+                .border(1.dp, palette.accent.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
+                .padding(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Terminal,
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "minx-studio://stream • ${visibleLogs.size} events",
-                    color = palette.textSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(visibleLogs, key = { it.id }) { entry ->
-                    val tagColor = when (entry.level) {
-                        LogLevel.INFO -> Color(0xFF8AB4F8)
-                        LogLevel.MODEL -> palette.accent
-                        LogLevel.FALLBACK -> Color(0xFFFFB74D)
-                        LogLevel.API -> Color(0xFFCE93D8)
-                        LogLevel.SUCCESS -> palette.success
-                        LogLevel.WARN -> palette.warning
-                        LogLevel.ERROR -> palette.error
-                    }
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = entry.timestamp,
-                            color = Color(0xFF637491),
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "[${entry.level.label}]",
-                            color = tagColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = entry.message,
-                            color = palette.textPrimary.copy(alpha = 0.92f),
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.weight(1f)
-                        )
+            if (visibleLogs.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Terminal,
+                        contentDescription = null,
+                        tint = palette.textSecondary.copy(alpha = 0.4f),
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Console buffer is empty",
+                        color = palette.textSecondary.copy(alpha = 0.5f),
+                        fontSize = 13.sp
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(visibleLogs, key = { it.id }) { entry ->
+                        LogEntryRow(entry = entry)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun LogEntryRow(entry: ConsoleLogEntry) {
+    val palette = LocalLiquidPalette.current
+    val timeString = remember(entry.timestamp) {
+        SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(entry.timestamp))
+    }
+
+    val (badgeText, badgeColor) = when (entry.level) {
+        LogLevel.INFO -> "INFO" to Color(0xFF64B5F6)
+        LogLevel.SUCCESS -> "SUCCESS" to Color(0xFF81C784)
+        LogLevel.WARN -> "WARN" to Color(0xFFFFB74D)
+        LogLevel.ERROR -> "ERROR" to Color(0xFFE57373)
+        LogLevel.API -> "API" to Color(0xFFBA68C8)
+        LogLevel.BUILD -> "BUILD" to Color(0xFFFF8A65)
+        LogLevel.GIT -> "GIT" to Color(0xFF4DB6AC)
+        LogLevel.LLM -> "LLM" to Color(0xFF4FC3F7)
+        LogLevel.MODEL -> "MODEL" to Color(0xFFAED581)
+        LogLevel.FALLBACK -> "FALLBACK" to Color(0xFFFFD54F)
+        else -> "LOG" to palette.accent
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = timeString,
+            color = Color.Gray,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp
+        )
+
+        Text(
+            text = badgeText,
+            color = badgeColor,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            modifier = Modifier.width(66.dp)
+        )
+
+        Text(
+            text = entry.message,
+            color = if (entry.level == LogLevel.ERROR) Color(0xFFFF8A80) else palette.textPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
